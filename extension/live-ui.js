@@ -95,19 +95,20 @@
     const bank = /^TEWeb/i.test(by || '');
     box.textContent = !by ? '' : bank
       ? '은행 보안 프로그램(' + by + ')이 PC의 마우스와 키보드 입력을 막고 있습니다. 채팅으로 보내는 글은 지금도 됩니다.'
-      : 'PC 맨 앞에 있는 창(' + by + ')이 입력을 막고 있습니다. 누르기는 관리자 도우미로 다시 시도합니다.';
-    if (bank) {
+      : (by === 'Idle' || by === '?' ? 'PC 맨 앞에 열린 창이 없어' : 'PC 맨 앞에 있는 창(' + by + ') 때문에') + ' 입력이 막혔습니다.';
+    if (by) {
       const b = document.createElement('button');
       b.type = 'button';
       b.id = 'liveUnlock';
-      b.textContent = '보안 프로그램 종료하고 풀기';
+      const label = bank ? '보안 프로그램 종료하고 풀기' : '입력 풀기';
+      b.textContent = label;
       b.onclick = async () => {
         b.disabled = true;
         b.textContent = '푸는 중…';
         const message = await unlockClick();
         notice(message, 5000);
         b.disabled = false;
-        b.textContent = '보안 프로그램 종료하고 풀기';
+        b.textContent = label;
       };
       box.append(b);
     }

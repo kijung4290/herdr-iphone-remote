@@ -2196,6 +2196,7 @@ function getIphoneWebAppHtml() {
       return state === '0' ? 'PC에서 입력할 창을 다시 선택했어요'
         : state === 'closed' ? '은행 보안 프로그램을 종료하고 풀었어요'
         : state === 'blocked' ? 'PC의 관리자 도우미가 응답하지 않아요. PC를 다시 켜도 같으면 도우미를 다시 설치해 주세요'
+        : state === 'admin' ? '관리자 도우미로만 입력돼요. 누르기와 직접 조작은 쓸 수 있어요'
         : state === 'refused' ? '은행 보안 프로그램이 종료되지 않았어요'
         : state === 'other' ? '다른 프로그램이 막고 있어요'
         : '보내지 못했어요';

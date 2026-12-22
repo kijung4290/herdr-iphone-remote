@@ -50,7 +50,33 @@ function toLines(m) {
   }
 }
 
-function createLiveControl({ script, log = () => {}, start = () => spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script], { windowsHide: true }) }) {
+// 일반 권한 입력이 막혔을 때 쓰는 길. 관리자 도우미는 하나씩 답하므로, 밀린 이동은 합쳐서 늦어지지 않게 한다.
+function createAdminQueue(admin, onState) {
+  let queue = [], running = false;
+  async function run() {
+    running = true;
+    while (queue.length) {
+      const { mode, line } = queue.shift();
+      let out = null;
+      try { out = await admin(mode, line); } catch (_) {}
+      onState(out === 'LIVE:ok' ? 'ok' : out === 'LIVE:blocked' ? 'blocked' : 'missing');
+    }
+    running = false;
+  }
+  return {
+    push(mode, line) {
+      const last = queue[queue.length - 1], [type, x, y] = line.split(' ');
+      if (last && last.mode === mode && last.line.startsWith(type + ' ') && 'mrw'.includes(type)) {
+        const old = last.line.split(' ');
+        last.line = type === 'm' ? line : `${type} ${Number(old[1]) + Number(x)} ${Number(old[2]) + Number(y)}`;
+      } else queue.push({ mode, line });
+      if (!running) run();
+    },
+    clear() { queue = []; }
+  };
+}
+
+function createLiveControl({ script, admin = null, log = () => {}, start = () => spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script], { windowsHide: true }) }) {
   let session = null;
 
   function end(s, code) {
@@ -58,6 +84,7 @@ function createLiveControl({ script, log = () => {}, start = () => spawn('powers
     s.ws.close(code);
     if (s.done) return;
     s.done = true;
+    s.release();
     // 표준 입력을 닫으면 일꾼이 누른 키를 떼고 스스로 끝난다
     try { s.proc.stdin.end(); } catch (_) {}
     setTimeout(() => { try { s.proc.kill(); } catch (_) {} }, 2000).unref?.();
@@ -67,7 +94,22 @@ function createLiveControl({ script, log = () => {}, start = () => spawn('powers
 
   function begin(ws) {
     if (session) end(session, 4001);
-    const s = { ws, proc: start(), done: false, count: {} };
+    const s = { ws, proc: start(), done: false, count: {}, screen: 0, barred: '', viaAdmin: false, shown: '' };
+    // 화면에는 관리자 도우미로도 안 될 때만 막혔다고 알린다
+    const show = by => { if (by === s.shown) return; s.shown = by; ws.send(Buffer.from('\u0002' + JSON.stringify({ barred: by }))); };
+    const queue = admin && createAdminQueue(admin, state => {
+      if (s.done || !s.barred) return;
+      const ok = state === 'ok';
+      if (ok && !s.viaAdmin) log(`live control: admin input (${s.barred})`);
+      s.viaAdmin = ok;
+      show(ok ? '' : s.barred);
+    });
+    s.release = () => { if (queue && s.barred) { queue.clear(); queue.push('mon1', 'x'); } };
+    const onBarred = by => {
+      s.barred = by;
+      if (by && queue) queue.push('mon1', 'h'); // 관리자 도우미로는 되는지 먼저 물어본다
+      else { if (s.viaAdmin) { queue.clear(); queue.push('mon1', 'x'); s.viaAdmin = false; } show(by); }
+    };
     session = s;
     log('live control: start');
     let chunks = [], size = 0, need = -1;
@@ -80,7 +122,15 @@ function createLiveControl({ script, log = () => {}, start = () => spawn('powers
         if (need < 0) {
           need = all.readUInt32LE(0);
           if (need > 64 * 1024 * 1024) { end(s, 1011); return; }
-        } else { ws.send(all.subarray(0, need)); need = -1; }
+        } else {
+          const message = all.subarray(0, need);
+          need = -1;
+          let status = null;
+          if (message[0] === 2) { try { status = JSON.parse(message.subarray(1).toString('utf8')); } catch (_) {} }
+          if (status && status.screen !== undefined) s.screen = status.screen;
+          if (status && status.barred !== undefined) onBarred(String(status.barred));
+          else ws.send(message);
+        }
         const rest = all.subarray(take);
         chunks = rest.length ? [rest] : [];
         size = rest.length;
@@ -96,7 +146,14 @@ function createLiveControl({ script, log = () => {}, start = () => spawn('powers
       try { m = JSON.parse(text); } catch (_) { return; }
       const lines = toLines(m);
       if (lines.length && !['a', 'h', 's', 'x'].includes(m[0])) s.count[m[0]] = (s.count[m[0]] || 0) + 1;
-      if (lines.length && !s.done) s.proc.stdin.write(lines.join('\n') + '\n');
+      if (!lines.length || s.done) return;
+      const own = ['a', 's'].includes(m[0]);
+      if (s.barred && queue && !own) {
+        // 막힌 동안에는 1초마다 오는 'h'로 도우미가 되는지 다시 확인한다
+        if (s.viaAdmin || m[0] === 'h') lines.forEach(line => queue.push('mon' + (s.screen + 1), line));
+        if (s.viaAdmin && m[0] !== 'h') return;
+      }
+      s.proc.stdin.write(lines.join('\n') + '\n');
     });
     ws.on('close', () => end(s, 1000));
   }

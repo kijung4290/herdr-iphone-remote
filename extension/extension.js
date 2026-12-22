@@ -20,7 +20,7 @@ const herdr = new HerdrTerminals();
 const workspaceRoots = () => (vscode.workspace.workspaceFolders || []).map(f => f.uri.fsPath);
 const outbox = new Outbox(path.join(process.env.LOCALAPPDATA || '', 'vscode-remote', 'outbox'));
 let outboxWatch = null;
-const liveControl = createLiveControl({ script: path.join(process.env.LOCALAPPDATA || '', 'vscode-remote', 'live-control.ps1'), log: msg => logAction(msg) });
+const liveControl = createLiveControl({ script: path.join(process.env.LOCALAPPDATA || '', 'vscode-remote', 'live-control.ps1'), admin: (mode, line) => agentCommand({ cmd: 'live', mode, key: line }), log: msg => logAction(msg) });
 // 다른 기기에서 받은 것의 기록 (30일). 원격 화면의 '받은파일'에는 저장 폴더 전체가 아니라 이것만 보인다.
 const receivedItems = new Outbox(path.join(process.env.LOCALAPPDATA || '', 'vscode-remote', 'received'), 30 * 24 * 60 * 60 * 1000);
 const receiveDest = new ReceiveDest({
@@ -348,7 +348,7 @@ function pumpPcWorker(w) {
 // 있으면 마우스·키 입력은 그쪽으로 보내고, 없으면 아래 일반 일꾼이 처리한다.
 const AGENT_PORT = 7789;
 const AGENT_TOKEN_FILE = path.join(process.env.ProgramData || 'C:\\ProgramData', 'VSCodeRemote', 'agent.token');
-const AGENT_CMDS = ['click', 'drag', 'dragonly', 'wheel', 'sendkey', 'typetext', 'unlockclick', 'winkey', 'ping'];
+const AGENT_CMDS = ['click', 'drag', 'dragonly', 'wheel', 'sendkey', 'typetext', 'unlockclick', 'winkey', 'live', 'ping'];
 const agent = { sock: null, ready: false, queue: [], current: null, buf: '', retryAt: 0 };
 
 function agentFail() {
@@ -892,7 +892,9 @@ function startMobileRemoteServer(port = REMOTE_PORT, onPrimaryReady) {
             }
             const state = /^UNLOCKED:(\w+)$/.exec(out || '')?.[1] || 'error';
             result = { unlocked: state === '0' || state === 'closed', state };
-            logAction(`unlockClick -> ${out || 'error'}`);
+            // 관리자 도우미는 자기 입력이 되면 풀렸다고 본다. 일반 권한으로도 되는지 따로 확인해 거짓 성공을 막는다.
+            if (result.unlocked && await pcCommand({ cmd: 'inputcheck' }, 'dialog') === 'INPUT:blocked') result = { unlocked: false, state: 'admin' };
+            logAction(`unlockClick -> ${out || 'error'}${result.state === 'admin' ? ' (admin only)' : ''}`);
           } else if (data.action === 'winKey') {
             const name = ['showdesktop', 'minimizeall', 'peek'].includes(data.name) ? data.name : 'showdesktop';
             const out = await pcCommand({ cmd: 'winkey', key: name });

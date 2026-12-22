@@ -36,6 +36,15 @@ public class WinMouse {
     public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     public static extern short VkKeyScan(char ch);
+    [DllImport("user32.dll")] public static extern uint MapVirtualKey(uint code, uint type);
+    [StructLayout(LayoutKind.Sequential)] struct KEYIN { public uint type; public uint pad; public ushort vk, scan; public uint flags, time; public IntPtr extra; public long rest; }
+    [DllImport("user32.dll")] static extern uint SendInput(uint n, KEYIN[] i, int size);
+    // Types characters as they are, whatever the Korean/English state (x64 INPUT is 40 bytes)
+    public static void TypeUnicode(string text) {
+        KEYIN[] k = new KEYIN[text.Length * 2];
+        for (int i = 0; i < k.Length; i++) { k[i].type = 1; k[i].scan = text[i / 2]; k[i].flags = 4u | (i % 2 == 1 ? 2u : 0u); }
+        if (k.Length > 0) SendInput((uint)k.Length, k, Marshal.SizeOf(typeof(KEYIN)));
+    }
     public const uint KEYEVENTF_KEYUP = 0x0002;
     public const uint MOUSEEVENTF_LEFTDOWN = 0x0002;
     public const uint MOUSEEVENTF_LEFTUP = 0x0004;
@@ -187,10 +196,12 @@ function Invoke-GrabFocus {
         $f.Add_Shown({
             $f.Activate()
             $codeWin = (Get-Process Code -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1).MainWindowHandle
-            if ($codeWin) {
-                [void][WinMouse]::SetForegroundWindow($codeWin)
-            } else {
-                [void][WinMouse]::SetForegroundWindow([WinMouse]::FindWindow("Shell_TrayWnd", $null))
+            # 상대 창이 포커스를 받은 것을 확인하고 닫는다. 먼저 닫으면 맨 앞이 비고, 관리자 권한 쪽이 자리를 쥔 채 일반 입력이 막힌다.
+            foreach ($target in @($codeWin, [WinMouse]::FindWindow("Shell_TrayWnd", $null))) {
+                if (-not $target -or $target -eq [IntPtr]::Zero) { continue }
+                [void][WinMouse]::SetForegroundWindow($target)
+                for ($i = 0; $i -lt 15 -and [WinMouse]::GetForegroundWindow() -ne $target; $i++) { Start-Sleep -Milliseconds 20 }
+                if ([WinMouse]::GetForegroundWindow() -eq $target) { break }
             }
             $f.Close()
         })
@@ -402,7 +413,7 @@ function Invoke-UnlockClick {
     $focus = Invoke-GrabFocus
     if ($focus -in @('FOCUS:Code', 'FOCUS:explorer') -and (Test-InputAllowed)) { return 'UNLOCKED:0' }
     if ($script:Cmd -ne 'agent') { return 'UNLOCKED:blocked' }
-    if (Test-InputAllowed) { return 'UNLOCKED:0' }
+    if ([WinMouse]::GetForegroundWindow() -ne [IntPtr]::Zero -and (Test-InputAllowed)) { return 'UNLOCKED:0' }
     if ((Get-ForegroundProcName) -notin @('TEWeb', 'TEWeb64', 'TEWebP', 'TEWebP64')) { return 'UNLOCKED:other' }
     Stop-Process -Name TEWebP, TEWebP64, TEWeb, TEWeb64 -Force -ErrorAction SilentlyContinue
     for ($i = 0; $i -lt 12; $i++) {
@@ -412,6 +423,61 @@ function Invoke-UnlockClick {
     [void](Invoke-GrabFocus)
     if (Test-InputAllowed) { return 'UNLOCKED:closed' }
     return 'UNLOCKED:refused'
+}
+
+# 직접 조작의 한 줄 명령 (live-control.ps1과 같은 형식). 일반 권한 입력이 막혔을 때 관리자 도우미가 대신 한다.
+$script:LiveKeys = @{}
+$script:LiveButtons = @{}
+$script:LiveAt = [DateTime]::UtcNow
+function Clear-LiveInput {
+    $up = @(4, 0x10, 0x40)
+    foreach ($b in @($script:LiveButtons.Keys)) { [WinMouse]::mouse_event($up[$b], 0, 0, 0, 0) }
+    foreach ($k in @($script:LiveKeys.Keys)) { Send-LiveKey ($k -band 0xFF) ($k -shr 8) $false }
+    $script:LiveButtons.Clear(); $script:LiveKeys.Clear()
+}
+function Send-LiveKey([int]$vk, [int]$ext, [bool]$down) {
+    $flags = [uint32]$(if ($ext) { 1 } else { 0 })
+    if (-not $down) { $flags = $flags -bor 2 }
+    [WinMouse]::keybd_event([byte]$vk, [byte][WinMouse]::MapVirtualKey([uint32]$vk, 0), $flags, [UIntPtr]::Zero)
+}
+function Invoke-LiveLine([string]$m, [string]$line) {
+    $p = $line.Split(' ')
+    $script:LiveAt = [DateTime]::UtcNow
+    switch ($p[0]) {
+        "h" { if (-not (Test-InputAllowed)) { return "LIVE:blocked" } }
+        "x" { Clear-LiveInput }
+        "m" {
+            $box = Get-TargetBox $m
+            if (-not [WinMouse]::SetCursorPos([int]($box.X + [double]$p[1] / 65535 * ($box.W - 1)), [int]($box.Y + [double]$p[2] / 65535 * ($box.H - 1)))) { return "LIVE:blocked" }
+        }
+        "r" {
+            $box = Get-TargetBox $m
+            $pt = New-Object WinMouse+PT
+            [void][WinMouse]::GetCursorPos([ref]$pt)
+            $x = [Math]::Max($box.X, [Math]::Min($box.X + $box.W - 1, $pt.X + [int]$p[1]))
+            $y = [Math]::Max($box.Y, [Math]::Min($box.Y + $box.H - 1, $pt.Y + [int]$p[2]))
+            if (-not [WinMouse]::SetCursorPos($x, $y)) { return "LIVE:blocked" }
+        }
+        "b" {
+            $b = [int]$p[1]; $on = $p[2] -eq "1"
+            if ($on -and -not (Test-InputAllowed)) { return "LIVE:blocked" }
+            $flag = $(if ($on) { @(2, 8, 0x20) } else { @(4, 0x10, 0x40) })[$b]
+            [WinMouse]::mouse_event($flag, 0, 0, 0, 0)
+            if ($on) { $script:LiveButtons[$b] = 1 } else { $script:LiveButtons.Remove($b) }
+        }
+        "w" {
+            if ($p[2] -ne "0") { [WinMouse]::mouse_event(0x800, 0, 0, [int]$p[2], 0) }
+            if ($p[1] -ne "0") { [WinMouse]::mouse_event(0x1000, 0, 0, [int]$p[1], 0) }
+        }
+        "k" {
+            $id = [int]$p[1] -bor ([int]$p[2] -shl 8)
+            Send-LiveKey ([int]$p[1]) ([int]$p[2]) ($p[3] -eq "1")
+            if ($p[3] -eq "1") { $script:LiveKeys[$id] = 1 } else { $script:LiveKeys.Remove($id) }
+        }
+        "t" { [WinMouse]::TypeUnicode([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($p[1]))) }
+        default { return "LIVE:unknown" }
+    }
+    return "LIVE:ok"
 }
 
 # Win 키 조합 (SendKeys는 Win 키를 못 보내므로 keybd_event 사용)
@@ -536,6 +602,8 @@ function Invoke-PcCommand([string]$c, [string]$m, [double]$rx, [double]$ry, [str
         "grabfocus" { return Invoke-GrabFocus }
         "unlockclick" { return Invoke-UnlockClick }
         "winkey" { return Invoke-WinKey $key }
+        "live" { return Invoke-LiveLine $m $key }
+        "inputcheck" { return $(if (Test-InputAllowed) { "INPUT:ok" } else { "INPUT:blocked" }) }
         "ping" {
             if ($key -eq "dragonly") { return "PONG_DRAGONLY" }
             return "PONG"
@@ -566,7 +634,7 @@ if ($Cmd -eq "agent") {
     $listener = New-Object System.Net.Sockets.TcpListener([System.Net.IPAddress]::Loopback, 7789)
     try { $listener.Start() } catch { exit }   # already running
     $utf8 = New-Object System.Text.UTF8Encoding $false
-    $allowed = @("click", "drag", "dragonly", "wheel", "sendkey", "typetext", "unlockclick", "winkey", "ping")
+    $allowed = @("click", "drag", "dragonly", "wheel", "sendkey", "typetext", "unlockclick", "winkey", "live", "ping")
     while ($true) {
         $client = $listener.AcceptTcpClient()
         $stream = $null
@@ -583,6 +651,8 @@ if ($Cmd -eq "agent") {
             $stream.ReadTimeout = -1
             while ($true) {
                 if ($listener.Pending()) { break }
+                # 직접 조작 신호가 끊기면 누르고 있던 키와 단추를 뗀다
+                if (($script:LiveKeys.Count -or $script:LiveButtons.Count) -and ([DateTime]::UtcNow - $script:LiveAt).TotalSeconds -gt 3) { Clear-LiveInput }
                 if (-not $stream.DataAvailable) {
                     # OS 커널 수준으로 최대 100ms 대기: 유휴 CPU 점유를 줄이면서 데이터 도착 시 즉시 깨어난다
                     if ($client.Client.Poll(100000, [System.Net.Sockets.SelectMode]::SelectRead)) {
@@ -606,6 +676,7 @@ if ($Cmd -eq "agent") {
             }
         } catch {
         } finally {
+            Clear-LiveInput
             if ($writer) { try { $writer.Dispose() } catch {} }
             if ($reader) { try { $reader.Dispose() } catch {} }
             if ($stream) { try { $stream.Dispose() } catch {} }
