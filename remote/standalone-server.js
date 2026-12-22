@@ -2,7 +2,7 @@ const http = require('http');
 const os = require('os');
 const path = require('path');
 const fs = require('fs');
-const { execFile } = require('child_process');
+const { execFile, spawn } = require('child_process');
 
 const REMOTE_PORT = 7788;
 const PC_CONTROL_PS1 = path.join(process.env.LOCALAPPDATA || '', 'vscode-remote', 'pc-control.ps1');
@@ -10,7 +10,33 @@ const HANDOFF_FILE = path.join(path.dirname(PC_CONTROL_PS1), 'standalone-handoff
 const sourceExtensionDir = path.join(__dirname, 'ai-terminal-studio-ext');
 const extensionDir = fs.existsSync(sourceExtensionDir) ? sourceExtensionDir : path.join(os.homedir(), '.vscode', 'extensions', 'custom.ai-terminal-studio-1.0.0');
 
-const { isAllowedRequest } = require(path.join(extensionDir, 'remote-guard.js'));
+const { isAllowedRequest, setSecurityHeaders } = require(path.join(extensionDir, 'remote-guard.js'));
+const { createFileTransfer } = require(path.join(extensionDir, 'file-transfer.js'));
+
+// 글은 명령줄에 싣지 않고 표준 입출력(UTF-8)으로만 주고받는다
+function runClipboard(script, input) {
+  return new Promise((resolve, reject) => {
+    const child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+      '$ErrorActionPreference="Stop"; $u=[Text.UTF8Encoding]::new($false); [Console]::OutputEncoding=$u; [Console]::InputEncoding=$u; ' + script], { windowsHide: true, timeout: 15000 });
+    const out = [];
+    child.stdout.on('data', c => out.push(c));
+    child.stdin.on('error', () => {});
+    child.on('error', reject);
+    child.on('close', code => code === 0 ? resolve(Buffer.concat(out).toString('utf8')) : reject(new Error('clipboard')));
+    child.stdin.end(input || '');
+  });
+}
+
+const handleFileTransfer = createFileTransfer({
+  getRoots() {
+    try {
+      const roots = JSON.parse(fs.readFileSync(path.join(process.env.LOCALAPPDATA || '', 'vscode-remote', 'transfer-roots.json'), 'utf8'));
+      return Array.isArray(roots) ? roots.filter(r => typeof r === 'string' && path.isAbsolute(r)) : [];
+    } catch (_) { return []; }
+  },
+  readClipboard: () => runClipboard('[Console]::Out.Write((Get-Clipboard -Raw))'),
+  writeClipboard: text => runClipboard('Set-Clipboard -Value ([Console]::In.ReadToEnd())', text)
+});
 
 function runPcControl(args, timeout = 15000) {
   return new Promise((resolve) => {
@@ -87,6 +113,7 @@ function typeIntoActiveWindow(text, pressEnter = true) {
 
 const server = http.createServer(async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
+  setSecurityHeaders(res);
   if (!isAllowedRequest(req.headers)) {
     res.writeHead(403); res.end(JSON.stringify({ ok: false, error: '다른 사이트에서 보낸 요청입니다.' })); return;
   }
@@ -96,6 +123,8 @@ const server = http.createServer(async (req, res) => {
     res.end();
     return;
   }
+
+  if (await handleFileTransfer(req, res)) return;
 
   if (req.method === 'GET' && req.url === '/api/state') {
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -121,7 +150,7 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  if (req.method === 'GET' && ['/workspace-ui.js', '/workspace-ui.css', '/icon-180.png', '/icon-512.png'].includes(req.url)) {
+  if (req.method === 'GET' && ['/workspace-ui.js', '/transfer-ui.js', '/workspace-ui.css', '/icon-180.png', '/icon-512.png'].includes(req.url)) {
     try {
       const types = { '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png' };
       res.writeHead(200, { 'Content-Type': types[path.extname(req.url)] });
@@ -222,6 +251,8 @@ function getHtml() {
   return '<h1>Remote Server Running</h1>';
 }
 
+// 큰 파일을 올릴 때 기본 제한(5분)에 끊기지 않게 한다
+server.requestTimeout = 60 * 60 * 1000;
 server.on('error', () => process.exit(0));
 server.once('listening', () => {
   try {

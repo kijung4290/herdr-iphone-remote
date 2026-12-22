@@ -306,7 +306,7 @@ function getIphoneWebAppHtml() {
 
     /* 직관적인 하단/중단 메뉴 탭 바 */
     .menu-tabs {
-      display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px;
+      display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px;
       margin-top: 12px; padding: 4px; border-radius: 12px; background: var(--grouped);
       box-shadow: inset 0 1px 0 var(--edge-light), 0 0 0 1px var(--sep), var(--shadow);
     }
@@ -319,6 +319,25 @@ function getIphoneWebAppHtml() {
     .menu-tab:active { opacity: 1; transform: scale(0.95); }
     .tab-pane { display: none; }
     .tab-pane.on { display: block; }
+
+    /* 옮기기 탭 */
+    .tf-bar { display: flex; align-items: center; gap: 8px; margin: 10px 0; }
+    .tf-path { flex: 1; min-width: 0; font-size: 13px; line-height: 1.4; color: var(--label-2); overflow-wrap: anywhere; }
+    .tf-bar .clip-btn { flex: none; min-width: 48px; padding-inline: 12px; }
+    .tf-list { max-height: 46dvh; overflow: auto; overscroll-behavior: contain; }
+    .tf-row + .tf-row { box-shadow: inset 0 0.5px 0 var(--sep); }
+    .tf-icon { flex: none; }
+    .tf-name { flex: 1; min-width: 0; padding: 8px 0; font-size: 14.5px; line-height: 1.35; overflow-wrap: anywhere; }
+    .tf-size { flex: none; font-size: 12px; color: var(--label-2); }
+    .tf-empty { padding: 18px 16px; font-size: 14px; color: var(--label-2); }
+    .tf-status { min-height: 20px; margin: 8px 2px; font-size: 13px; line-height: 1.5; color: var(--label-2); overflow-wrap: anywhere; }
+    .tf-status.bad { color: var(--red); }
+    .tf-pick { margin: 10px 0; }
+    .tf-pick strong { display: block; font-size: 15px; overflow-wrap: anywhere; }
+    .tf-pick .clip-bar { margin-top: 10px; }
+    .tf-pick a.clip-btn { display: grid; place-items: center; text-decoration: none; }
+    .tf-text { width: 100%; min-height: 96px; margin-bottom: 8px; padding: 10px 12px; border: 0; border-radius: 10px; background: var(--field-bg); color: var(--label); font: inherit; font-size: 16px; resize: vertical; -webkit-user-select: text; user-select: text; }
+    #pane-send [hidden] { display: none; }
 
     /* 자주 쓰는 명령어 (Quick Commands 그리드) */
     .cmd-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
@@ -703,7 +722,7 @@ function getIphoneWebAppHtml() {
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
   </button>
 
-  <!-- 메뉴 탭: 작업실(기본) · 명령어 · 키패드 · PC 관리 -->
+  <!-- 메뉴 탭: 작업실(기본) · 명령어 · 키패드 · 옮기기 · PC 관리 -->
   <div class="tools-panel" id="toolsPanel">
   <nav class="menu-tabs" id="mainMenuTabs" aria-label="원격 메뉴 탭">
     <button class="menu-tab on" data-tab="agent" onclick="setMenuTab('agent')">
@@ -717,6 +736,10 @@ function getIphoneWebAppHtml() {
     <button class="menu-tab" data-tab="key" onclick="setMenuTab('key')">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M6 8h.01M10 8h.01M14 8h.01M18 8h.01M8 12h.01M12 12h.01M16 12h.01M7 16h10"/></svg>
       <span>키패드</span>
+    </button>
+    <button class="menu-tab" data-tab="send" onclick="setMenuTab('send')">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 20V4M3 8l4-4 4 4M17 4v16M13 16l4 4 4-4"/></svg>
+      <span>옮기기</span>
     </button>
     <button class="menu-tab" data-tab="pc" onclick="setMenuTab('pc')">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
@@ -824,6 +847,45 @@ function getIphoneWebAppHtml() {
       <div class="keyrow c4" style="grid-template-columns: 1fr;">
         <button class="key" onclick="winKey('showdesktop', '모든 창 최소화 / 복원 (Win+D)')">⊞<small>모든 창 최소화 · 다시 누르면 복원</small></button>
       </div>
+    </div>
+  </section>
+
+  <!-- 탭: 옮기기 (동작은 transfer-ui.js) -->
+  <section class="tab-pane" id="pane-send">
+    <div class="group-title">PC에서 이 기기로</div>
+    <div class="chips" id="tfRoots"></div>
+    <div class="tf-bar">
+      <button type="button" class="clip-btn" id="tfUp" aria-label="상위 폴더">↑</button>
+      <span class="tf-path" id="tfPath"></span>
+      <button type="button" class="clip-btn" id="tfReload" aria-label="목록 새로고침">↻</button>
+      <button type="button" class="clip-btn primary" id="tfFolder">이 폴더 받기</button>
+    </div>
+    <div class="card tf-pick" id="tfPick" hidden>
+      <strong id="tfPickName"></strong>
+      <span class="tf-size" id="tfPickMeta"></span>
+      <div class="clip-bar">
+        <a class="clip-btn primary" id="tfDownload">내려받기</a>
+        <button type="button" class="clip-btn" id="tfShare" hidden></button>
+      </div>
+    </div>
+    <div class="list tf-list" id="tfList"></div>
+    <p class="tf-status" id="tfStatus" role="status"></p>
+
+    <div class="group-title">이 기기에서 PC로</div>
+    <div class="card">
+      <input type="file" id="tfFile" multiple hidden>
+      <div class="clip-bar"><button type="button" class="clip-btn primary" id="tfUpload">파일 골라 보내기</button></div>
+    </div>
+
+    <div class="group-title">복사한 글</div>
+    <div class="card">
+      <textarea class="tf-text" id="tfText" aria-label="주고받을 글" placeholder="PC에서 가져오거나, PC로 보낼 글을 붙여넣으세요"></textarea>
+      <div class="clip-bar">
+        <button type="button" class="clip-btn primary" id="tfTextGet">PC에서 가져오기</button>
+        <button type="button" class="clip-btn" id="tfTextCopy">이 기기에 복사</button>
+        <button type="button" class="clip-btn" id="tfTextSend">PC로 보내기</button>
+      </div>
+      <p class="tf-status" id="tfTextStatus" role="status"></p>
     </div>
   </section>
 
@@ -1032,11 +1094,12 @@ function getIphoneWebAppHtml() {
         tabs[i].classList.toggle('on', active);
         tabs[i].setAttribute('aria-pressed', String(active));
       }
-      var panes = ['cmd', 'key', 'agent', 'pc'];
+      var panes = ['cmd', 'key', 'agent', 'send', 'pc'];
       for (var j = 0; j < panes.length; j++) {
         var p = el('pane-' + panes[j]);
         if (p) p.classList.toggle('on', panes[j] === tabName);
       }
+      if (tabName === 'send' && window.openTransferTab) window.openTransferTab();
       if (tabletLayout.matches) el('toolsPanel').scrollTop = 0;
     }
 
@@ -2114,6 +2177,7 @@ function getIphoneWebAppHtml() {
     });
   </script>
   <script src="/workspace-ui.js"></script>
+  <script src="/transfer-ui.js"></script>
 </body>
 </html>`;
 }

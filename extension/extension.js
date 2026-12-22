@@ -9,10 +9,24 @@ const { AgentWorkspace } = require('./agent-workspace');
 const { getIphoneWebAppHtml } = require('./mobile-page');
 const { TerminalMirror } = require('./terminal-mirror');
 const { HerdrTerminals } = require('./herdr-terminals');
-const { isAllowedRequest } = require('./remote-guard');
+const { isAllowedRequest, setSecurityHeaders } = require('./remote-guard');
+const { createFileTransfer } = require('./file-transfer');
 const workspace = new AgentWorkspace(vscode, path.join(process.env.LOCALAPPDATA || __dirname, 'vscode-remote', 'agent-workspace.json'));
 const terminalMirror = new TerminalMirror(vscode, (msg) => logAction(msg));
 const herdr = new HerdrTerminals();
+const workspaceRoots = () => (vscode.workspace.workspaceFolders || []).map(f => f.uri.fsPath);
+const handleFileTransfer = createFileTransfer({
+  getRoots: workspaceRoots,
+  readClipboard: () => vscode.env.clipboard.readText(),
+  writeClipboard: text => vscode.env.clipboard.writeText(text)
+});
+
+// VS Code가 꺼진 뒤에도 폴백 서버가 마지막 작업 폴더를 보여 줄 수 있게 남긴다
+function saveTransferRoots() {
+  const roots = workspaceRoots();
+  if (!roots.length) return;
+  try { fs.writeFileSync(path.join(process.env.LOCALAPPDATA || '', 'vscode-remote', 'transfer-roots.json'), JSON.stringify(roots), 'utf8'); } catch (e) {}
+}
 
 // Herdr 터미널에 해당 Claude 대화가 떠 있으면 그 터미널 ID를 붙인다 (대화 ID → Herdr 터미널 ID)
 async function herdrChats() {
@@ -590,7 +604,7 @@ async function handlePushRoute(req, res) {
 
 function serveStatic(req, res) {
   if (req.method !== 'GET') return false;
-  if (req.url === '/workspace-ui.js' || req.url === '/workspace-ui.css') {
+  if (req.url === '/workspace-ui.js' || req.url === '/transfer-ui.js' || req.url === '/workspace-ui.css') {
     try {
       const content = fs.readFileSync(path.join(__dirname, req.url.slice(1)));
       res.writeHead(200, { 'Content-Type': req.url.endsWith('.css') ? 'text/css; charset=utf-8' : 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store' });
@@ -627,6 +641,7 @@ function startMobileRemoteServer(port = REMOTE_PORT, onPrimaryReady) {
 
   const server = http.createServer(async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
+    setSecurityHeaders(res);
     // Commands stay on this origin. Never accept requests from an unrelated web page.
     if (!isAllowedRequest(req.headers)) {
       res.writeHead(403, { 'Content-Type': 'application/json' });
@@ -641,6 +656,7 @@ function startMobileRemoteServer(port = REMOTE_PORT, onPrimaryReady) {
     }
 
     if (serveStatic(req, res)) return;
+    if (await handleFileTransfer(req, res)) return;
     if (req.url.startsWith('/api/push/') || req.url === '/api/notify') {
       if (await handlePushRoute(req, res)) return;
     }
@@ -853,6 +869,9 @@ function startMobileRemoteServer(port = REMOTE_PORT, onPrimaryReady) {
     res.end(getIphoneWebAppHtml());
   });
 
+  // 큰 파일을 올릴 때 기본 제한(5분)에 끊기지 않게 한다
+  server.requestTimeout = 60 * 60 * 1000;
+
   let handoffAttempts = 0;
   server.on('error', (error) => {
     if (error.code !== 'EADDRINUSE' || port !== REMOTE_PORT || handoffAttempts >= 12) return;
@@ -872,6 +891,7 @@ function startMobileRemoteServer(port = REMOTE_PORT, onPrimaryReady) {
   });
   server.once('listening', () => {
     remoteServer = server;
+    if (port === REMOTE_PORT) saveTransferRoots();
     // 첫 탭부터 바로 반응하도록 일꾼을 미리 띄워 둔다
     getPcWorker('capture');
     getPcWorker('input');
@@ -946,6 +966,7 @@ function activate(context) {
       if (terminalMirror.reason === 'proposal') reloadForStaleManifest();
     }
   } catch (e) { logAction(`terminal mirror error: ${e.message}`); }
+  context.subscriptions.push(vscode.workspace.onDidChangeWorkspaceFolders(() => { if (remoteServer) saveTransferRoots(); }));
   // 7788 포트를 확보한 주 창에서만 자동 터미널·사이드바·부팅 안내를 수행한다 (보조 창 중복 방지)
   startAllTunnelsAuto(() => {
     bootUiTimer = setTimeout(() => {

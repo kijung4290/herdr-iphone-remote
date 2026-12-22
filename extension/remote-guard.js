@@ -9,9 +9,20 @@ const TAILNET = /^[a-z0-9-]+\.[a-z0-9-]+\.ts\.net(:443)?$/i;
 function isAllowedRequest(headers) {
   const host = String(headers.host || '');
   if (!LOOPBACK.test(host) && !TAILNET.test(host)) return false;
-  if (headers['sec-fetch-site'] === 'cross-site') return false;
+  // Funnel(인터넷 전체 공개)로 들어온 요청에는 Tailscale이 이 헤더를 붙인다. 실수로 Funnel을 켜도 원격 제어는 열리지 않게 한다.
+  if (headers['tailscale-funnel-request']) return false;
+  // 같은 PC의 다른 포트(예: 8443)에서 연 페이지는 same-site로 온다. 내 페이지(same-origin)와 직접 연 주소(none)만 받는다.
+  if (headers['sec-fetch-site'] === 'cross-site' || headers['sec-fetch-site'] === 'same-site') return false;
   const origin = headers.origin;
   return !origin || origin === `http://${host}` || origin === `https://${host}`;
 }
 
-module.exports = { isAllowedRequest };
+// 다른 페이지가 이 화면을 액자처럼 끼워 넣고 누르게 하는 것(클릭재킹)과 파일 형식 추측을 막는다
+function setSecurityHeaders(res) {
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Content-Security-Policy', "frame-ancestors 'none'; object-src 'none'; base-uri 'none'");
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+}
+
+module.exports = { isAllowedRequest, setSecurityHeaders };
