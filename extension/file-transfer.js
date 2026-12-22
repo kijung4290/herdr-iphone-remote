@@ -4,9 +4,9 @@
 // 확장(extension.js)과 폴백 서버(standalone-server.js)가 함께 쓴다. Host·Origin 검사는 부르는 쪽이 먼저 한다.
 const fs = require('fs');
 const fsp = fs.promises;
-const os = require('os');
 const path = require('path');
 const zlib = require('zlib');
+const { TransferError } = require('./transfer-error');
 const { randomUUID } = require('crypto');
 const { pipeline } = require('stream/promises');
 const { Transform } = require('stream');
@@ -32,10 +32,6 @@ function isBlockedName(name) {
   const n = String(name).toLowerCase();
   if (SKIP_DIRS.has(n) || SECRET_NAMES.has(n)) return true;
   return !ENV_SAMPLES.has(n) && SECRET_PATTERNS.some(re => re.test(n));
-}
-
-class TransferError extends Error {
-  constructor(message, status = 400) { super(message); this.status = status; }
 }
 
 function isInside(root, target) {
@@ -217,25 +213,25 @@ async function readJson(req) {
   try { return JSON.parse(text) || {}; } catch (_) { throw new TransferError('요청을 읽을 수 없습니다.'); }
 }
 
-function createFileTransfer({ getRoots, readClipboard, writeClipboard, outbox, onReceived, onShare, receivedDir = path.join(os.homedir(), 'Downloads', '받은파일') }) {
+function createFileTransfer({ getRoots, readClipboard, writeClipboard, outbox, receivedItems, dest, onReceived, onShare }) {
   const bundles = new Map(); // 받기 번호 → 고른 항목. 긴 한글 목록을 주소에 싣지 않으려고 쓴다.
 
   function roots() {
-    const list = (getRoots() || []).map((dir, i) => ({ id: String(i), name: path.basename(dir) || dir, dir }));
-    return list.concat({ id: RECEIVED_ID, name: '받은파일', dir: receivedDir });
+    return (getRoots() || []).map((dir, i) => ({ id: String(i), name: path.basename(dir) || dir, dir }));
   }
 
   async function locate(id, rel) {
     const root = roots().find(r => r.id === id);
     if (!root) throw new TransferError('PC의 VS Code에서 연 폴더가 없습니다.', 404);
-    if (id === RECEIVED_ID) await fsp.mkdir(receivedDir, { recursive: true });
     const target = await resolveInside(root.dir, rel);
     return { ...target, name: path.basename(target.real) || safeFileName(root.name), stat: await fsp.stat(target.real) };
   }
 
-  // PC에서 직접 고른 항목은 작업 폴더 밖이어도 되지만 키 파일은 똑같이 막는다
-  async function locateOutbox(id) {
-    const target = outbox && await outbox.target(id);
+  // PC에서 직접 고른 항목(outbox)과 다른 기기에서 받은 항목(receivedItems)은 번호로만 찾는다.
+  // 작업 폴더 밖이어도 되지만 키 파일은 똑같이 막는다. 저장 폴더 자체를 보여 주면 바탕화면 전체가 드러난다.
+  const notesOf = root => root === OUTBOX_ID ? outbox : root === RECEIVED_ID ? receivedItems : null;
+  async function locateNote(store, id) {
+    const target = store && await store.target(id);
     if (!target) throw new TransferError('목록에서 지워진 항목입니다. 새로고침해 주세요.', 404);
     let real, stat;
     try { real = await fsp.realpath(target); stat = await fsp.stat(real); } catch (_) { throw new TransferError(`${path.basename(target)}: PC에서 옮겨졌거나 지워졌습니다.`, 404); }
@@ -244,15 +240,15 @@ function createFileTransfer({ getRoots, readClipboard, writeClipboard, outbox, o
   }
 
   async function locateItem(root, rel) {
-    const item = root === OUTBOX_ID ? await locateOutbox(rel) : await locate(root, rel);
+    const item = notesOf(root) ? await locateNote(notesOf(root), rel) : await locate(root, rel);
     if (!item.stat.isDirectory() && !item.stat.isFile()) throw new TransferError('보낼 수 없는 항목입니다.');
     return item;
   }
 
-  async function listOutbox(notes) {
+  async function listNotes(store, notes) {
     return Promise.all(notes.map(async ({ id, target }) => {
       try {
-        const { name, stat } = await locateOutbox(id);
+        const { name, stat } = await locateNote(store, id);
         return { id, name, dir: stat.isDirectory(), ...(stat.isDirectory() ? {} : { size: stat.size }) };
       } catch (e) { return { id, name: path.basename(target), dir: false, blocked: e.status === 403 ? '키 파일' : '없음' }; }
     }));
@@ -262,10 +258,16 @@ function createFileTransfer({ getRoots, readClipboard, writeClipboard, outbox, o
     const notes = outbox ? await outbox.list() : [];
     const all = roots();
     const tabs = all.map(({ id, name }) => ({ id, name }));
+    tabs.push({ id: RECEIVED_ID, name: '받은파일' });
     if (outbox) tabs.unshift({ id: OUTBOX_ID, name: 'PC에서 보냄', count: notes.length });
     // 처음 열 때는 PC에서 보낸 것이 있으면 그것부터, 열린 작업 폴더가 없으면 받은파일을 보여 준다
-    const id = url.searchParams.get('root') || (notes.length ? OUTBOX_ID : all[0].id);
-    if (id === OUTBOX_ID) return { roots: tabs, root: id, path: '', items: await listOutbox(notes.slice(0, MAX_LIST)), hidden: 0, truncated: notes.length > MAX_LIST };
+    const id = url.searchParams.get('root') || (notes.length ? OUTBOX_ID : tabs[1].id);
+    const store = notesOf(id);
+    if (store) {
+      let shown = await listNotes(store, (store === outbox ? notes : await store.list()).slice(0, MAX_LIST));
+      if (store === receivedItems) shown = shown.filter(i => i.blocked !== '없음'); // PC에서 옮기거나 지운 것은 조용히 뺀다
+      return { roots: tabs, root: id, path: '', items: shown, hidden: 0, truncated: notes.length > MAX_LIST };
+    }
     const { real, rel, stat } = await locate(id, url.searchParams.get('path'));
     if (!stat.isDirectory()) throw new TransferError('폴더가 아닙니다.');
     const dirents = await fsp.readdir(real, { withFileTypes: true });
@@ -335,7 +337,7 @@ function createFileTransfer({ getRoots, readClipboard, writeClipboard, outbox, o
   function settleReceived() {
     clearTimeout(receivedTimer);
     if (uploading || !received) return;
-    receivedTimer = setTimeout(() => { const n = received; received = 0; if (onReceived) onReceived(n, receivedDir); }, 2000);
+    receivedTimer = setTimeout(() => { const n = received; received = 0; dest.current().then(d => onReceived && onReceived(n, d)).catch(() => {}); }, 2000);
     receivedTimer.unref?.();
   }
 
@@ -349,20 +351,26 @@ function createFileTransfer({ getRoots, readClipboard, writeClipboard, outbox, o
     }
   }
 
-  // 폴더째 보낼 때: 먼저 새 폴더를 만들고 그 이름으로 안쪽 파일을 올린다 (같은 이름의 옛 폴더와 섞이지 않게)
+  // 폴더째 보낼 때: 먼저 새 폴더를 만들고 그 번호로 안쪽 파일을 올린다.
+  // 번호가 있어야만 폴더 안에 쓸 수 있으므로 바탕화면에 원래 있던 폴더에는 섞이지 않는다.
   async function createFolder(url) {
-    await fsp.mkdir(receivedDir, { recursive: true });
-    const { name } = await makeUnique(receivedDir, safeFileName(url.searchParams.get('name')), false, dir => fsp.mkdir(dir));
-    return { name };
+    const { dir } = await dest.ready();
+    const { name } = await makeUnique(dir, safeFileName(url.searchParams.get('name')), false, d => fsp.mkdir(d));
+    const [id] = await receivedItems.add([path.join(dir, name)]);
+    return { id, name };
   }
 
-  async function uploadTarget(dir) {
-    await fsp.mkdir(receivedDir, { recursive: true });
-    const parts = String(dir || '').split(/[\\/]/).filter(Boolean).map(safeFileName);
+  async function uploadTarget(url) {
+    const id = url.searchParams.get('folder');
+    if (!id) return (await dest.ready()).dir;
+    const base = await receivedItems.target(id);
+    let baseReal;
+    try { baseReal = await fsp.realpath(base); } catch (_) { throw new TransferError('보내던 폴더를 찾을 수 없습니다. 다시 보내 주세요.', 404); }
+    const parts = String(url.searchParams.get('dir') || '').split(/[\\/]/).filter(Boolean).map(safeFileName);
     if (parts.length > 30) throw new TransferError('폴더가 너무 깊습니다.');
-    const target = path.join(receivedDir, ...parts);
-    if (parts.length) await fsp.mkdir(target, { recursive: true });
-    if (!isInside(await fsp.realpath(receivedDir), await fsp.realpath(target))) throw new TransferError('받은파일 폴더 밖에는 저장할 수 없습니다.', 403);
+    const target = path.join(baseReal, ...parts);
+    await fsp.mkdir(target, { recursive: true });
+    if (!isInside(baseReal, await fsp.realpath(target))) throw new TransferError('보낸 폴더 밖에는 저장할 수 없습니다.', 403);
     return target;
   }
 
@@ -371,8 +379,10 @@ function createFileTransfer({ getRoots, readClipboard, writeClipboard, outbox, o
     uploading++;
     clearTimeout(receivedTimer);
     try {
-      const folder = await uploadTarget(url.searchParams.get('dir'));
+      const inFolder = !!url.searchParams.get('folder');
+      const folder = await uploadTarget(url);
       const { name, made: handle } = await makeUnique(folder, safeFileName(url.searchParams.get('name')), true, file => fsp.open(file, 'wx'));
+      const file = path.join(folder, name);
       let size = 0;
       const limit = new Transform({ transform(chunk, _enc, cb) {
         size += chunk.length;
@@ -384,24 +394,20 @@ function createFileTransfer({ getRoots, readClipboard, writeClipboard, outbox, o
       } catch (e) {
         // 도중에 끊긴 파일은 온전한 것처럼 남기지 않는다
         await handle.close().catch(() => {});
-        await fsp.unlink(path.join(folder, name)).catch(() => {});
+        await fsp.unlink(file).catch(() => {});
         throw e;
       }
       received++;
-      return { name, size, folder: receivedDir };
+      return { id: inFolder ? null : (await receivedItems.add([file]))[0], name, size };
     } finally { uploading--; settleReceived(); }
   }
 
-  // 받은 것을 다른 기기도 받게 'PC에서 보냄'에 담는다. 받은파일 폴더 안의 것만 되고 PC의 다른 파일은 담을 수 없다.
+  // 받은 것을 다른 기기도 받게 'PC에서 보냄'에 담는다. 받은 기록이 있는 것만 되고 PC의 다른 파일은 담을 수 없다.
   async function share(req) {
-    const { names, from } = await readJson(req);
-    if (!outbox || !Array.isArray(names) || !names.length || names.length > MAX_LIST || !names.every(n => typeof n === 'string' && n)) throw new TransferError('전달할 항목이 없습니다.');
+    const { ids, from } = await readJson(req);
+    if (!outbox || !Array.isArray(ids) || !ids.length || ids.length > MAX_LIST) throw new TransferError('전달할 항목이 없습니다.');
     const targets = [];
-    for (const name of names) {
-      const { real, rel } = await resolveInside(receivedDir, name);
-      if (!rel) throw new TransferError('전달할 항목이 없습니다.');
-      targets.push(real);
-    }
+    for (const id of ids) targets.push((await locateNote(receivedItems, id)).real);
     if (onShare) onShare(typeof from === 'string' ? from : '');
     await outbox.add(targets);
     return { count: targets.length };
@@ -416,6 +422,8 @@ function createFileTransfer({ getRoots, readClipboard, writeClipboard, outbox, o
     if (key === 'POST /api/files/upload') return upload(url, req);
     if (key === 'POST /api/files/folder') return createFolder(url);
     if (key === 'POST /api/files/share') return share(req);
+    if (key === 'GET /api/files/dest') return dest.state();
+    if (key === 'POST /api/files/dest') return dest.choose((await readJson(req)).id);
     if (key === 'GET /api/files/clipboard') return { text: await readClipboard() || '' };
     if (key === 'POST /api/files/clipboard') {
       const text = await readText(req, MAX_TEXT);

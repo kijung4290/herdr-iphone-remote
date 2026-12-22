@@ -100,6 +100,7 @@
     $('wsDialogTitle').textContent = title;
     $('wsFields').replaceChildren(); $('wsFormError').textContent = '';
     $('wsSave').textContent = saveLabel || '';
+    $('wsSave').classList.remove('ws-close-button');
     $('wsSave').hidden = !submit;
     $('wsCancel').textContent = submit ? '취소' : '닫기';
     populate();
@@ -156,6 +157,28 @@
       wrap.appendChild(select); if (s.open) $('wsFields').appendChild(wrap);
       inputField('완료한 일·남은 일·주의할 점', 'wsNotes', s.notes, { multiline: true, max: 8000, placeholder: '다음 에이전트가 알아야 할 내용을 적어 주세요.' });
     }, () => request('updateSession', Object.assign({ id: s.id, title: $('wsTitle').value, notes: $('wsNotes').value }, s.open ? { status: $('wsTaskStatus').value } : {})));
+  }
+  function renameTerminal(id, name, herdr) {
+    openDialog('이름 바꾸기', '저장', () => {
+      const input = inputField('이름', 'wsRename', name, { required: true, max: 80 });
+      if (herdr) $('wsFields').appendChild(node('p', 'ws-help', 'Herdr는 이름 바꾸기를 지원하지 않아 이 작업실에서 보이는 이름만 바뀝니다.'));
+      setTimeout(() => input.select(), 0);
+    }, async () => {
+      const r = await request('renameTerminal', { id, name: $('wsRename').value });
+      showToast(r.tab || herdr ? '이름을 바꿨습니다.' : '작업실 이름만 바꿨습니다. VS Code 탭 이름은 그대로입니다.');
+    });
+  }
+  function closeTerminal(id, name, agent) {
+    openDialog('터미널 닫기', '닫기', () => {
+      $('wsFields').appendChild(node('p', 'ws-close-name', name));
+      const busy = agent && ['busy', 'working'].includes(agent.status);
+      if (busy) $('wsFields').appendChild(node('p', 'ws-close-warn', '지금 AI가 작업 중입니다. 닫으면 작업이 중간에 멈춥니다.'));
+      $('wsFields').appendChild(node('p', 'ws-help', '이 터미널에서 실행 중인 프로그램도 함께 끝나며 되돌릴 수 없습니다.' + (agent ? ' AI와 나눈 대화는 남아 있어 [이전 대화]에서 이어서 열 수 있습니다.' : '')));
+    }, async () => {
+      await request('closeTerminal', { id });
+      showToast('터미널을 닫았습니다.');
+    });
+    $('wsSave').classList.add('ws-close-button');
   }
   // 이미 열려 있는 터미널을 작업실에 등록 (터미널에는 아무것도 입력하지 않는다)
   async function adopt(t) {
@@ -265,8 +288,10 @@
         card.appendChild(node('p', 'ws-task-note', '연결할 VS Code 터미널이 없어요. 이어 맡기기로 이전 메모를 새 작업에 가져올 수 있어요.'));
       }
       const actions = node('div', 'ws-task-actions');
+      if (s.open) actions.appendChild(button('이름 바꾸기', () => renameTerminal(s.id, s.title), 'ws-text'));
       actions.appendChild(button('메모·상태', () => editTask(s), 'ws-text'));
       actions.appendChild(button('이어 맡기기', () => newSession(undefined, s), 'ws-text'));
+      if (s.open) actions.appendChild(button('닫기', () => closeTerminal(s.id, s.title, live), 'ws-text ws-danger'));
       if (!s.open) actions.appendChild(button('기록 삭제', () => forget(s), 'ws-text ws-danger'));
       card.appendChild(actions); tasks.appendChild(card);
     });
@@ -284,15 +309,16 @@
       const st = t.agent ? liveLabels[t.agent.status] : t.active ? 'PC에서 보는 중' : '';
       if (st) line.appendChild(node('span', 'ws-state' + (['idle', 'blocked'].includes(t.agent?.status) ? ' ws-state-waiting' : ''), st));
       main.appendChild(line);
-      main.appendChild(node('strong', '', (t.agent && t.agent.title) || t.name));
+      const shown = (!t.renamed && t.agent && t.agent.title) || t.name;
+      main.appendChild(node('strong', '', shown));
       const folder = node('span', 'ws-folder', t.cwd || t.name); folder.title = t.cwd || t.name; main.appendChild(folder);
       card.appendChild(main);
-      // 작업 기록은 VS Code 터미널 기준이라 Herdr 터미널은 보기·입력만 한다
-      if (t.source !== 'herdr') {
-        const actions = node('div', 'ws-task-actions');
-        actions.appendChild(button('작업실에 추가', () => adopt(t), 'ws-text'));
-        card.appendChild(actions);
-      }
+      const actions = node('div', 'ws-task-actions'), herdr = t.source === 'herdr';
+      actions.appendChild(button('이름 바꾸기', () => renameTerminal(t.id, shown.slice(0, 80), herdr), 'ws-text'));
+      // 작업 기록은 VS Code 터미널 기준이라 Herdr 터미널은 작업으로 등록하지 않는다
+      if (!herdr) actions.appendChild(button('작업실에 추가', () => adopt(t), 'ws-text'));
+      actions.appendChild(button('닫기', () => closeTerminal(t.id, shown, t.agent), 'ws-text ws-danger'));
+      card.appendChild(actions);
       tasks.appendChild(card);
     });
     $('wsHistory').textContent = showClosed ? '닫힌 작업 숨기기' : '닫힌 작업 보기';
@@ -303,7 +329,7 @@
     const manager = $('workspaceAgents'); manager.replaceChildren();
     const heading = node('div', 'ws-heading'); heading.appendChild(node('h2', '', '에이전트'));
     heading.appendChild(button('＋ 추가', () => editAgent(), 'ws-button ws-primary')); manager.appendChild(heading);
-    manager.appendChild(node('p', 'ws-help', '도구별 실행 명령과 기본 폴더를 관리합니다. 실행 상태는 터미널 화면에서 확인할 수 있습니다.'));
+    manager.appendChild(node('p', 'ws-help', '도구별 실행 명령과 기본 폴더를 관리합니다. 실행 상태는 채팅이나 모니터 화면에서 확인할 수 있습니다.'));
     state.agents.forEach(a => {
       const row = node('div', 'ws-agent-row'); row.style.setProperty('--agent-color', a.color);
       const launch = button('', () => newSession(a.id), 'ws-agent-launch');

@@ -1,6 +1,7 @@
 'use strict';
 
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { randomUUID } = require('crypto');
 const { execFile, execFileSync } = require('child_process');
@@ -201,7 +202,7 @@ class AgentWorkspace {
     const live = this.liveAgents();
     const taskIds = new Set(this.store.sessions.map(s => s.id));
     const terminals = this.vscode.window.terminals.map((t, index) => ({
-      id: this.idFor(t), index, name: t.name, active: t === this.vscode.window.activeTerminal,
+      id: this.idFor(t), index, ...this.named(this.idFor(t), t.name), active: t === this.vscode.window.activeTerminal,
       cwd: cwdOf(t), agent: live.get(t) || null
     })).filter(t => t.id).map(t => ({ ...t, task: taskIds.has(t.id) }));
     return {
@@ -294,7 +295,8 @@ class AgentWorkspace {
     const name = String(term.name || '').toLowerCase();
     const guess = live ? 'claude' : this.store.agents.find(a => name.includes(a.command.split(/\s/)[0].toLowerCase()) || name.includes(a.name.toLowerCase()))?.id;
     const agent = this.store.agents.find(a => a.id === (data.agentId || guess));
-    const title = field(data.title || live?.title || term.name || '가져온 터미널', '작업 이름', 80, true);
+    const own = this.named(id, '');
+    const title = field(data.title || own.name || live?.title || term.name || '가져온 터미널', '작업 이름', 80, true);
     const now = new Date().toISOString();
     const session = {
       id, title, agentId: agent ? agent.id : '', agentName: agent ? agent.name : '터미널', command: '',
@@ -305,6 +307,7 @@ class AgentWorkspace {
     this.commit(() => {
       if (this.store.sessions.length >= 500) throw new Error('보관 중인 작업이 500개입니다. 닫힌 작업을 정리하세요.');
       this.store.sessions.push(session);
+      if (this.store.names) delete this.store.names[id]; // 이제 작업 이름을 쓴다
     });
     this.bindings.set(id, term);
     return session;
@@ -333,6 +336,57 @@ class AgentWorkspace {
     const command = provider === 'codex' ? `${agent.command} resume ${found.id}` : `${agent.command} --resume ${found.id}`;
     const session = this.create({ agentId: agent.id, title: oneLine(data.title || found.title), cwd: found.cwd }, { command, resumeOf: found.id });
     return { switched: false, id: session.id };
+  }
+
+  // 작업으로 등록하지 않은 터미널에 붙인 이름. pid로 만든 ID는 PC를 다시 켜면 다른 터미널이 될 수 있어 그 전 이름은 쓰지 않는다.
+  named(id, name) {
+    const saved = this.store.names && Object.hasOwn(this.store.names, id || '') ? this.store.names[id] : null;
+    if (!saved || (id.startsWith('terminal-') && saved.at < Date.now() - os.uptime() * 1000)) return { name };
+    return { name: saved.name, renamed: true };
+  }
+
+  async rename(id, value) {
+    const name = field(value, '이름', 80, true).replace(/\s+/g, ' ');
+    const session = this.store.sessions.find(s => s.id === id);
+    if (session) this.update(id, { title: name });
+    else {
+      if (!id.startsWith('herdr:')) this.resolve(id); // 닫힌 터미널이면 여기서 알려 준다
+      this.commit(() => {
+        const names = Object.entries(this.store.names || {}).filter(([key]) => key !== id).slice(-199);
+        this.store.names = Object.fromEntries(names.concat([[id, { name, at: Date.now() }]]));
+      });
+    }
+    return { name, tab: id.startsWith('herdr:') ? false : await this.renameTab(id) };
+  }
+
+  // VS Code에는 '지금 활성 터미널'의 이름만 바꾸는 명령이 있다. 대상이 정말 활성화된 것을 확인한 뒤에만 바꾼다.
+  async renameTab(id) {
+    this.sync();
+    const term = this.bindings.get(id);
+    if (!term) return false;
+    const session = this.store.sessions.find(s => s.id === id);
+    // 새 작업의 탭 이름에는 번호를 남긴다. 확장이 다시 켜졌을 때 이 이름으로 작업을 찾는다.
+    const name = !session ? this.named(id, term.name).name : session.adopted ? session.title : `${session.agentName} · ${session.title} [${id.slice(0, 8)}]`;
+    const window = this.vscode.window, before = window.activeTerminal;
+    const until = async ok => { for (let i = 0; i < 40 && !ok(); i++) await new Promise(r => setTimeout(r, 25)); return ok(); };
+    try {
+      term.show(true);
+      if (!await until(() => window.activeTerminal === term)) return false;
+      await this.vscode.commands.executeCommand('workbench.action.terminal.renameWithArg', { name });
+      const done = await until(() => term.name === name);
+      if (done && session) this.commit(() => { this.store.sessions.find(s => s.id === id).terminalName = name; });
+      return done;
+    } catch (_) { return false; }
+    finally { if (before && before !== term && window.terminals.includes(before)) before.show(true); }
+  }
+
+  // 안에서 돌던 프로그램도 함께 끝난다. 확인은 화면에서 받는다.
+  close(id) {
+    this.resolve(id).dispose();
+  }
+
+  dropName(id) {
+    if (this.store.names && Object.hasOwn(this.store.names, id)) this.commit(() => { delete this.store.names[id]; });
   }
 
   select(id) {
@@ -368,6 +422,7 @@ class AgentWorkspace {
   closed(term) {
     const id = this.idFor(term);
     this.bindings.delete(id);
+    if (id) this.dropName(id);
     if (this.store.sessions.some(s => s.id === id)) this.update(id, { status: 'closed' });
   }
 
@@ -379,7 +434,7 @@ class AgentWorkspace {
 
   forget(id) {
     this.sync();
-    if (this.bindings.has(id)) throw new Error('열린 작업은 목록에서 지울 수 없습니다. 먼저 PC에서 터미널을 닫으세요.');
+    if (this.bindings.has(id)) throw new Error('열린 작업은 목록에서 지울 수 없습니다. 먼저 터미널을 닫으세요.');
     this.commit(() => { this.store.sessions = this.store.sessions.filter(s => s.id !== id); });
   }
 

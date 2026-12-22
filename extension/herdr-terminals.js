@@ -122,6 +122,13 @@ class HerdrTerminals {
     try { await this.run(['send', '--json', address, '--', text], 20000); } catch (e) { throw this.explain(e, true); }
   }
 
+  async close(id) {
+    const address = this.address(id);
+    try { await this.run(['kill', '--json', address], 15000); } catch (e) { throw this.explain(e); }
+    this.at = -Infinity; // 다음 목록은 새로 읽는다
+    this.items = this.items.filter(t => t.id !== id);
+  }
+
   async press(id, names) {
     const address = this.address(id);
     if (!names) return;

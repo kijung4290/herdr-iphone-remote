@@ -71,11 +71,12 @@
     }));
     const here = data.roots.find(r => r.id === root);
     const inOutbox = root === 'outbox';
+    const inReceived = root === 'received'; // 받은 기록만 있어 안으로 들어가거나 폴더째 받을 수 없다
     $('tfPath').textContent = (here ? here.name : '') + (current ? ' / ' + current.split('/').join(' / ') : '');
     $('tfTap').hidden = !inOutbox;
-    $('tfUp').hidden = inOutbox;
+    $('tfUp').hidden = inOutbox || inReceived;
     $('tfUp').disabled = !current;
-    $('tfFolder').hidden = inOutbox;
+    $('tfFolder').hidden = inOutbox || inReceived;
     $('tfClear').hidden = !inOutbox || !items.length;
     const list = $('tfList');
     list.replaceChildren(...items.map(item => {
@@ -92,7 +93,7 @@
       const main = node('button', 'tf-open');
       main.type = 'button';
       main.disabled = !!item.blocked;
-      const canEnter = item.dir && !inOutbox;
+      const canEnter = item.dir && !inOutbox && !inReceived;
       main.append(node('span', 'tf-icon', item.dir ? '📁' : '📄'), node('span', 'tf-name', item.name),
         node('span', 'tf-size', item.blocked ? '보낼 수 없음 · ' + item.blocked : canEnter ? '›' : item.dir ? '폴더' : sizeText(item.size)));
       // 폴더 이름은 들어가기, 파일 이름은 선택
@@ -100,7 +101,7 @@
       row.append(label, main);
       return row;
     }));
-    if (!items.length) list.append(node('p', 'tf-empty', inOutbox ? '위 버튼을 켜고 모니터 화면의 파일을 누르거나, PC에서 파일을 고르고 Shift+오른쪽 클릭 → 아이폰·노트북으로 옮기기를 누르면 여기에 나옵니다.' : '보낼 수 있는 파일이 없습니다.'));
+    if (!items.length) list.append(node('p', 'tf-empty', inOutbox ? '위 버튼을 켜고 모니터 화면의 파일을 누르거나, PC에서 파일을 고르고 Shift+오른쪽 클릭 → 아이폰·노트북으로 옮기기를 누르면 여기에 나옵니다.' : inReceived ? '다른 기기에서 이 PC로 보낸 파일이 여기에 나옵니다.' : '보낼 수 있는 파일이 없습니다.'));
     const notes = [];
     if (data.truncated) notes.push('항목이 많아 1,000개만 표시합니다.');
     if (data.hidden) notes.push('키 파일·.git 등 ' + data.hidden + '개는 숨겼습니다.');
@@ -200,13 +201,51 @@
     });
     $('tfIn').hidden = dir !== 'in';
     $('tfOut').hidden = dir !== 'out';
+    if (dir === 'out') loadDest();
   }
+  // ---- 저장할 곳 ----
+  let destTimer = null;
+  function showDest(data) {
+    const select = $('tfDest');
+    const options = data.options.map(o => new Option(o.name, o.id));
+    if (data.canPick) options.push(new Option('PC에서 다른 폴더 고르기…', 'pick'));
+    select.replaceChildren(...options);
+    select.value = data.current.id;
+    $('tfDestPath').textContent = data.current.dir;
+    $('tfDestPath').classList.remove('bad');
+  }
+  async function loadDest() {
+    try { showDest(await api('dest')); } catch (e) { $('tfDestPath').textContent = e.message; $('tfDestPath').classList.add('bad'); }
+  }
+  // PC에서 폴더를 고르는 동안 1분까지 바뀌었는지 살핀다
+  function waitForPick(before, left) {
+    clearTimeout(destTimer);
+    if (!left || $('tfOut').hidden) return;
+    destTimer = setTimeout(async () => {
+      try {
+        const data = await api('dest');
+        if (data.current.dir !== before) { showDest(data); showToast('저장할 곳을 바꿨습니다'); return; }
+      } catch (_) {}
+      waitForPick(before, left - 1);
+    }, 2000);
+  }
+  $('tfDest').onchange = async () => {
+    try {
+      const data = await postJson('dest', { id: $('tfDest').value });
+      showDest(data);
+      if (data.picking) {
+        $('tfDestPath').textContent = 'PC 화면에 뜬 창에서 폴더를 골라 주세요. 지금은 ' + data.current.name + '에 저장됩니다.';
+        waitForPick(data.current.dir, 30);
+      } else { clearTimeout(destTimer); showToast(data.current.name + '에 저장합니다'); }
+    } catch (e) { await loadDest(); sendStatus(e.message, true); }
+  };
+
   function sendStatus(text, bad) { const s = $('tfSendStatus'); s.textContent = text; s.classList.toggle('bad', !!bad); }
 
-  function uploadOne(file, dir, onProgress) {
+  function uploadOne(file, folder, dir, onProgress) {
     return new Promise((resolve, reject) => {
       const xhr = new XMLHttpRequest();
-      xhr.open('POST', '/api/files/upload?name=' + encodeURIComponent(file.name) + (dir ? '&dir=' + encodeURIComponent(dir) : ''));
+      xhr.open('POST', '/api/files/upload?name=' + encodeURIComponent(file.name) + (folder ? '&folder=' + encodeURIComponent(folder) + '&dir=' + encodeURIComponent(dir) : ''));
       xhr.setRequestHeader('Content-Type', 'application/octet-stream');
       xhr.upload.onprogress = e => onProgress(e.loaded);
       xhr.onload = () => {
@@ -229,7 +268,7 @@
     const relay = $('tfRelay').checked;
     const total = list.reduce((n, i) => n + i.file.size, 0);
     const bar = $('tfProgress');
-    const tops = new Map(); // 고른 폴더 이름 → PC에 만든 폴더 이름
+    const tops = new Map(); // 고른 폴더 이름 → PC에 만든 폴더 번호
     const made = [];
     let done = 0, sent = 0;
     bar.value = 0;
@@ -241,22 +280,20 @@
     try {
       for (const { file, dir } of list) {
         show(0);
-        let target = '';
+        const parts = dir ? dir.split('/') : [];
         if (dir) {
-          const parts = dir.split('/');
           if (!tops.has(parts[0])) {
-            const name = (await api('folder?name=' + encodeURIComponent(parts[0]), { method: 'POST' })).name;
-            tops.set(parts[0], name);
-            made.push(name);
+            const id = (await api('folder?name=' + encodeURIComponent(parts[0]), { method: 'POST' })).id;
+            tops.set(parts[0], id);
+            made.push(id);
           }
-          target = [tops.get(parts[0])].concat(parts.slice(1)).join('/');
         }
-        const saved = await uploadOne(file, target, show);
-        if (!dir) made.push(saved.name);
+        const saved = await uploadOne(file, dir ? tops.get(parts[0]) : '', parts.slice(1).join('/'), show);
+        if (!dir) made.push(saved.id);
         sent += file.size;
         done++;
       }
-      sendStatus(done + '개를 PC의 받은파일 폴더에 저장했습니다.');
+      sendStatus(done + '개를 PC에 저장했습니다: ' + $('tfDestPath').textContent);
     } catch (e) {
       const at = list[done];
       sendStatus((done ? done + '개는 저장했습니다. ' : '') + (at ? at.file.name + ': ' : '') + e.message, true);
@@ -266,7 +303,7 @@
       try {
         let from = '';
         try { const reg = await navigator.serviceWorker.getRegistration(); const sub = reg && await reg.pushManager.getSubscription(); from = sub ? sub.endpoint : ''; } catch (_) {}
-        await postJson('share', { names: made.slice(0, 1000), from });
+        await postJson('share', { ids: made.slice(0, 1000), from });
         sendStatus(done + '개를 PC에 저장하고 다른 기기에도 보냈습니다. 받는 기기의 옮기기 탭에서 받으세요.');
       } catch (e) { sendStatus('PC에는 저장했지만 다른 기기에 전달하지 못했습니다: ' + e.message, true); }
     }

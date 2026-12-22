@@ -5,6 +5,7 @@
 
 ## 주요 기능
 - **PC 화면 보기·터치 클릭**: 모니터 1·2 전환, 확대, 길게 눌러 우클릭·더블클릭, 두 점 터치로 일부 선택·복사
+- **🖱️ 직접 조작**: 실시간 화면을 보며 터치·마우스·키보드로 바로 조작, 한글 입력, 터치패드 방식, 확대 ([자세히](docs/직접_조작.md))
 - **💬 채팅 보기**: 고른 작업의 터미널 내용을 사진이 아닌 글자로 휴대폰 폭에 맞춰 보기 (끊긴 문장 잇기, 옆 대시보드 접기), 길게 눌러 복사 ([자세히](docs/작업실_기능.md#-채팅-보기))
 - **VS Code 터미널 입력**: 열린 터미널 선택, 자주 쓰는 명령 버튼(`/resume`, `/model` 등), 키패드·빠른 키(Enter·방향키·Ctrl+C·마우스 휠)
 - **AI 작업실**: 클로드·코덱스·안티그래비티·OpenCode 실행, 작업별 세션·메모, 다른 에이전트로 이어 맡기기, 이전 Claude·Codex 대화 이어서 열기 ([자세히](docs/작업실_기능.md))
@@ -93,12 +94,14 @@ notify = ["node", "C:/Users/<사용자>/AppData/Local/vscode-remote/notify-hook.
 | | `agent-workspace.js`, `workspace-ui.*` | 에이전트·작업 세션 관리 |
 | | `agent-sessions.js` | 이전 대화 목록, 실행 중인 Claude 찾기 |
 | | `herdr-terminals.js` | (Herdr가 있을 때) Herdr 터미널 목록·화면·입력 |
+| | `live-ui.*`, `live-control.js`, `ws-lite.js` | 직접 조작: 화면, 연결 |
 | | `remote-guard.js` | 요청이 내 PC·Tailscale 주소에서 왔는지 검사 |
-| | `file-transfer.js`, `transfer-ui.js`, `outbox.js` | 옮기기: 파일·폴더·글 주고받기, PC에서 보낸 목록 |
+| | `file-transfer.js`, `transfer-ui.js`, `outbox.js`, `receive-dest.js`, `transfer-error.js` | 옮기기: 파일·폴더·글 주고받기, PC에서 보낸 목록, 저장할 곳 |
 | | `terminal-mirror.js` | 채팅 보기: 터미널 출력을 글자 화면으로 복원 |
 | `remote/` | `auto-start-remote.ps1` | Tailscale 연결 대기 → VS Code 실행 → `tailscale serve --bg 7788` → 주소 저장 |
 | | `standalone-server.js` | VS Code가 꺼져 있을 때 대신 7788을 여는 폴백 서버 |
 | | `pc-control.ps1` | 화면 캡처, 마우스·키 입력 |
+| | `live-control.ps1` | 직접 조작: 바뀐 화면 보내기, 마우스·키 입력 |
 | | `press-no-admin.ps1` | 보안 경고창의 '아니오' 누르기 |
 | | `notify-hook.js` | 에이전트 알림 훅 |
 | | `explorer-menu.ps1`, `send-to-devices.vbs` | 탐색기 우클릭 '아이폰·노트북으로 옮기기' 등록·동작 |
@@ -139,6 +142,8 @@ Get-Content "$env:LOCALAPPDATA\vscode-remote\auto-start.log" -Tail 30
 **2026-12-22 보안 수정:** 이전 버전은 악성 웹페이지가 주소를 위장해(DNS 리바인딩) 원격 서버에 요청을 보낼 수 있었습니다. 꼭 업데이트하세요. 관리자 도우미를 설치했다면 `admin\install-admin-remote.ps1`도 다시 실행합니다.
 
 같은 날 추가: Funnel(인터넷 공개)로 들어온 요청과 같은 PC의 다른 포트 페이지에서 보낸 요청을 거절하고, 다른 페이지가 원격 화면을 끼워 넣지 못하게 했습니다.
+
+관리자 도우미도 바뀌었습니다. 은행 보안 프로그램(TouchEn nxWeb)이 입력을 막을 때 [클릭 잠금 해제]로 풀려면 `admin\install-admin-remote.ps1`을 다시 실행하세요.
 
 ## 라이선스
 [MIT](LICENSE)

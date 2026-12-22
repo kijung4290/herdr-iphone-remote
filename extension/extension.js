@@ -12,16 +12,31 @@ const { HerdrTerminals } = require('./herdr-terminals');
 const { isAllowedRequest, setSecurityHeaders } = require('./remote-guard');
 const { createFileTransfer } = require('./file-transfer');
 const { Outbox, showToast } = require('./outbox');
+const { ReceiveDest } = require('./receive-dest');
+const { createLiveControl } = require('./live-control');
 const workspace = new AgentWorkspace(vscode, path.join(process.env.LOCALAPPDATA || __dirname, 'vscode-remote', 'agent-workspace.json'));
 const terminalMirror = new TerminalMirror(vscode, (msg) => logAction(msg));
 const herdr = new HerdrTerminals();
 const workspaceRoots = () => (vscode.workspace.workspaceFolders || []).map(f => f.uri.fsPath);
 const outbox = new Outbox(path.join(process.env.LOCALAPPDATA || '', 'vscode-remote', 'outbox'));
 let outboxWatch = null;
+const liveControl = createLiveControl({ script: path.join(process.env.LOCALAPPDATA || '', 'vscode-remote', 'live-control.ps1'), log: msg => logAction(msg) });
+// 다른 기기에서 받은 것의 기록 (30일). 원격 화면의 '받은파일'에는 저장 폴더 전체가 아니라 이것만 보인다.
+const receivedItems = new Outbox(path.join(process.env.LOCALAPPDATA || '', 'vscode-remote', 'received'), 30 * 24 * 60 * 60 * 1000);
+const receiveDest = new ReceiveDest({
+  file: path.join(process.env.LOCALAPPDATA || '', 'vscode-remote', 'receive-dest.json'),
+  getRoots: workspaceRoots,
+  pickFolder: async () => {
+    const picked = await vscode.window.showOpenDialog({ canSelectFolders: true, canSelectFiles: false, canSelectMany: false, title: '다른 기기에서 보낸 파일을 저장할 폴더', openLabel: '여기에 저장' });
+    return picked && picked[0] && picked[0].scheme === 'file' ? picked[0].fsPath : null;
+  }
+});
 let relayed = null; // 다른 기기가 올려 전달한 직후인지, 보낸 기기는 어디인지
 const handleFileTransfer = createFileTransfer({
   outbox,
-  onReceived: (count, folder) => showToast(`파일 ${count}개를 받았습니다`, '누르면 받은파일 폴더가 열립니다.', folder),
+  receivedItems,
+  dest: receiveDest,
+  onReceived: (count, d) => showToast(`파일 ${count}개를 받았습니다`, `${d.name}에 저장했습니다. 누르면 폴더가 열립니다.`, d.dir),
   onShare: from => { relayed = { from, until: Date.now() + 10000 }; },
   getRoots: workspaceRoots,
   readClipboard: () => vscode.env.clipboard.readText(),
@@ -627,7 +642,7 @@ async function handlePushRoute(req, res) {
 
 function serveStatic(req, res) {
   if (req.method !== 'GET') return false;
-  if (req.url === '/workspace-ui.js' || req.url === '/transfer-ui.js' || req.url === '/workspace-ui.css') {
+  if (['/workspace-ui.js', '/transfer-ui.js', '/live-ui.js', '/workspace-ui.css', '/live-ui.css'].includes(req.url)) {
     try {
       const content = fs.readFileSync(path.join(__dirname, req.url.slice(1)));
       res.writeHead(200, { 'Content-Type': req.url.endsWith('.css') ? 'text/css; charset=utf-8' : 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store' });
@@ -687,7 +702,7 @@ function startMobileRemoteServer(port = REMOTE_PORT, onPrimaryReady) {
     if (req.method === 'GET' && req.url === '/api/state') {
       const herdrItems = await herdr.list();
       const state = workspace.state();
-      state.terminals = state.terminals.concat(herdrItems);
+      state.terminals = state.terminals.concat(herdrItems.map(t => ({ ...t, ...workspace.named(t.id, t.name) })));
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
       res.end(JSON.stringify({ ...state, host: os.hostname(), isTerminalMaximized, workspaceAvailable: true, outbox: (await outbox.ids()).length }));
       return;
@@ -701,7 +716,22 @@ function startMobileRemoteServer(port = REMOTE_PORT, onPrimaryReady) {
         else if (data.action === 'deleteAgent') workspace.deleteAgent(data.id);
         else if (data.action === 'createSession') result = workspace.create(data);
         else if (data.action === 'selectSession') { if (!herdr.owns(data.id)) await workspace.select(data.id); }
-        else if (data.action === 'updateSession') result = workspace.update(data.id, data);
+        else if (data.action === 'updateSession') {
+          const old = workspace.store.sessions.find(s => s.id === data.id)?.title;
+          result = workspace.update(data.id, data);
+          if (result.title !== old) await workspace.renameTab(data.id);
+        }
+        else if (data.action === 'renameTerminal') {
+          if (typeof data.id !== 'string' || (herdr.owns(data.id) && !(await herdr.list()).some(t => t.id === data.id))) throw new Error('터미널을 찾지 못했습니다. 목록을 새로고침하세요.');
+          result = await workspace.rename(data.id, data.name);
+        }
+        else if (data.action === 'closeTerminal') {
+          // ID 없이 부르면 활성 터미널이 닫히는 일이 없게 반드시 대상을 받는다
+          if (typeof data.id !== 'string' || !data.id) throw new Error('닫을 터미널을 선택하세요.');
+          if (herdr.owns(data.id)) { await herdr.close(data.id); workspace.dropName(data.id); }
+          else workspace.close(data.id);
+          logAction(`close terminal ${data.id}`);
+        }
         else if (data.action === 'forgetSession') workspace.forget(data.id);
         else if (data.action === 'handoff') result = { text: workspace.handoff(data.id) };
         else if (data.action === 'adoptTerminal') result = workspace.adopt(data);
@@ -852,8 +882,11 @@ function startMobileRemoteServer(port = REMOTE_PORT, onPrimaryReady) {
             result = { status: out?.match(/^NO:(done|none|setup|blocked)$/)?.[1] || null };
             logAction(`pressNo -> ${result.status || 'error'}`);
           } else if (data.action === 'unlockClick') {
-            const out = await pcCommand({ cmd: 'unlockclick' }, 'dialog');
-            result = { unlocked: out === 'UNLOCKED:0' };
+            let out = await pcCommand({ cmd: 'unlockclick' }, 'dialog');
+            // 일반 권한으로 안 풀리면 관리자 도우미가 TEWeb을 종료한다. 예전 도우미는 종료 없이 'blocked'만 돌려준다.
+            if (out !== 'UNLOCKED:0') out = await pcCommand({ cmd: 'unlockclick' }, 'input') || out;
+            const state = /^UNLOCKED:(\w+)$/.exec(out || '')?.[1] || 'error';
+            result = { unlocked: state === '0' || state === 'closed', state };
             logAction(`unlockClick -> ${out || 'error'}`);
           } else if (data.action === 'winKey') {
             const name = ['showdesktop', 'minimizeall', 'peek'].includes(data.name) ? data.name : 'showdesktop';
@@ -904,6 +937,7 @@ function startMobileRemoteServer(port = REMOTE_PORT, onPrimaryReady) {
     res.end(getIphoneWebAppHtml());
   });
 
+  server.on('upgrade', liveControl.upgrade);
   // 큰 파일을 올릴 때 기본 제한(5분)에 끊기지 않게 한다
   server.requestTimeout = 60 * 60 * 1000;
 
@@ -1281,6 +1315,7 @@ class AiStudioViewProvider {
 function deactivate() {
   if (bootUiTimer) { clearTimeout(bootUiTimer); bootUiTimer = null; }
   try { fs.unwatchFile(__filename); } catch (e) {}
+  liveControl.close();
   if (outboxWatch) { outboxWatch.close(); outboxWatch = null; }
   if (remoteServer) { remoteServer.close(); remoteServer = null; }
   stopPcWorkers();

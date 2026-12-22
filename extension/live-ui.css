@@ -1,0 +1,39 @@
+/* 직접 조작: 화면 전체를 쓰는 실시간 조작 화면 */
+#live { position: fixed; left: 0; top: 0; width: 100%; height: 100dvh; z-index: 60; display: flex; flex-direction: column; background: #101114; color: #f2f3f5; touch-action: none; overscroll-behavior: none; -webkit-user-select: none; user-select: none; }
+#live[hidden] { display: none; }
+#liveStage { position: relative; flex: 1; min-height: 0; overflow: hidden; outline: none; touch-action: none; }
+#liveStage.mouse { cursor: default; }
+#liveCanvas { position: absolute; left: 0; top: 0; transform-origin: 0 0; -webkit-touch-callout: none; }
+#liveDotCursor { position: absolute; left: -9px; top: -9px; width: 18px; height: 18px; border: 3px solid #fff; border-radius: 50%; background: #0a84ff; box-shadow: 0 0 0 1px rgba(0,0,0,.35); pointer-events: none; }
+#liveStage.mouse #liveDotCursor { display: none; }
+#liveNotice { position: absolute; left: 50%; top: 16px; transform: translateX(-50%); max-width: calc(100% - 32px); padding: 10px 16px; border-radius: 12px; background: rgba(32,34,39,.94); font-size: 14px; line-height: 1.45; text-align: center; pointer-events: none; }
+#liveNotice[hidden] { display: none; }
+/* 입력이 막힌 동안 계속 보이는 띠. 화면을 가리지 않게 단추 줄 위에 둔다. */
+#liveBarred { flex: none; padding: 10px 14px; background: #6b2f14; color: #fff; font-size: 13.5px; line-height: 1.5; }
+#liveBarred[hidden] { display: none; }
+#liveBarred button { display: block; width: 100%; min-height: 44px; margin-top: 8px; border-radius: 10px; background: #fff; color: #6b2f14; font-size: 14.5px; font-weight: 700; }
+.live-bar { flex: none; display: flex; gap: 6px; padding: 8px max(8px, env(safe-area-inset-right)) 0 max(8px, env(safe-area-inset-left)); overflow-x: auto; scrollbar-width: none; touch-action: pan-x; background: #202227; }
+.live-bar::-webkit-scrollbar { display: none; }
+.live-bar:last-of-type { padding-bottom: max(8px, env(safe-area-inset-bottom)); }
+#live.typing .live-bar:last-of-type { padding-bottom: 8px; }
+.live-bar[hidden] { display: none; }
+.live-bar button { flex: none; min-width: 46px; min-height: 44px; padding: 0 13px; border-radius: 10px; background: #353840; color: #f2f3f5; font-size: 14px; font-weight: 600; white-space: nowrap; }
+.live-bar button[aria-pressed="true"] { background: #2f7de1; color: #fff; }
+.live-bar button.exit { margin-left: auto; background: #5a2a2d; }
+.live-bar button[hidden] { display: none; }
+/* 치는 글이 바로 보이는 줄. 숨길 때도 display는 남겨야 아이폰이 키보드를 띄워 준다. 글자가 16px보다 작으면 사파리가 확대한다. */
+#liveTypeRow { flex: none; display: flex; gap: 8px; align-items: center; height: 0; overflow: hidden; opacity: 0; padding: 0 max(8px, env(safe-area-inset-right)) 0 max(8px, env(safe-area-inset-left)); background: #202227; }
+#live.typing #liveTypeRow { height: 52px; opacity: 1; padding-top: 8px; }
+#liveKeys { flex: 1; min-width: 0; height: 44px; padding: 10px 12px; border: 0; border-radius: 10px; outline: none; background: #101114; color: #f2f3f5; font: inherit; font-size: 16px; line-height: 24px; resize: none; overflow: hidden; white-space: nowrap; -webkit-user-select: text; user-select: text; touch-action: manipulation; }
+#liveTypeDone { flex: none; min-width: 60px; height: 44px; border-radius: 10px; background: #2f7de1; color: #fff; font-size: 14px; font-weight: 650; }
+/* 자판이 화면을 많이 가리므로 치는 동안에는 아래 줄을 접는다 */
+#live.typing #liveMainBar { display: none; }
+#live.typing #liveKeyBar { padding-bottom: 8px; }
+#liveRing { position: absolute; width: 44px; height: 44px; margin: -22px 0 0 -22px; border: 2px solid #0a84ff; border-radius: 50%; opacity: 0; pointer-events: none; }
+#liveRing.tap { animation: live-tap 0.35s ease-out; }
+#liveRing.hold { opacity: 1; background: rgba(10, 132, 255, 0.25); transform: scale(1.35); }
+@keyframes live-tap { from { opacity: 1; transform: scale(0.5); } to { opacity: 0; transform: scale(1.2); } }
+@media (prefers-reduced-motion: reduce) { #liveRing.tap { animation-duration: 0.01s; } }
+.live-open-btn { width: 100%; min-height: 46px; margin-top: 8px; border-radius: 12px; background: var(--accent-fill); color: var(--blue); box-shadow: inset 0 0 0 1px var(--accent-stroke); font-size: 15px; font-weight: 650; }
+/* 단추가 많아 옆으로 밀려도 나가기는 늘 보이게 */
+.live-bar button.exit { position: sticky; right: 0; box-shadow: -10px 0 10px #202227; }

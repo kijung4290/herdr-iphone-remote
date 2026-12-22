@@ -389,10 +389,29 @@ function Invoke-PressNo {
     & (Join-Path $PSScriptRoot 'press-no-admin.ps1') -WithTaskFallback
 }
 
+# 입력이 막혀 있는지: 커서를 지금 자리로 옮겨 본다 (화면은 그대로이고, 막혀 있으면 실패한다)
+function Test-InputAllowed {
+    $pt = New-Object WinMouse+PT
+    [void][WinMouse]::GetCursorPos([ref]$pt)
+    return [WinMouse]::SetCursorPos($pt.X, $pt.Y)
+}
+
+# '클릭 잠금 해제' 버튼. 먼저 포커스만 되찾아 보고, 은행 보안 프로그램(TEWeb)이 계속 막고 있을 때만 그것을 종료한다.
+# 종료는 사용자가 버튼을 눌렀을 때, 관리자 도우미에서만 한다. 자동으로 부르지 않는다.
 function Invoke-UnlockClick {
     $focus = Invoke-GrabFocus
-    if ($focus -in @('FOCUS:Code', 'FOCUS:explorer')) { return 'UNLOCKED:0' }
-    return 'UNLOCKED:blocked'
+    if ($focus -in @('FOCUS:Code', 'FOCUS:explorer') -and (Test-InputAllowed)) { return 'UNLOCKED:0' }
+    if ($script:Cmd -ne 'agent') { return 'UNLOCKED:blocked' }
+    if (Test-InputAllowed) { return 'UNLOCKED:0' }
+    if ((Get-ForegroundProcName) -notin @('TEWeb', 'TEWeb64', 'TEWebP', 'TEWebP64')) { return 'UNLOCKED:other' }
+    Stop-Process -Name TEWebP, TEWebP64, TEWeb, TEWeb64 -Force -ErrorAction SilentlyContinue
+    for ($i = 0; $i -lt 12; $i++) {
+        Start-Sleep -Milliseconds 120
+        if (Test-InputAllowed) { return 'UNLOCKED:closed' }
+    }
+    [void](Invoke-GrabFocus)
+    if (Test-InputAllowed) { return 'UNLOCKED:closed' }
+    return 'UNLOCKED:refused'
 }
 
 # Win 키 조합 (SendKeys는 Win 키를 못 보내므로 keybd_event 사용)

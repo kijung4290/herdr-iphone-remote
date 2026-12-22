@@ -14,6 +14,7 @@ function getIphoneWebAppHtml() {
   <meta name="theme-color" content="#f6f7f9" media="(prefers-color-scheme: light)">
   <title>AI 작업실 · 원격 제어</title>
   <link rel="stylesheet" href="/workspace-ui.css">
+  <link rel="stylesheet" href="/live-ui.css">
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="apple-touch-icon" href="/icon-180.png">
   <style>
@@ -358,6 +359,9 @@ function getIphoneWebAppHtml() {
     .tf-relay { display: flex; align-items: center; gap: 12px; min-height: 48px; margin-top: 10px; font-size: 14px; line-height: 1.4; }
     .tf-relay input { flex: none; width: 20px; height: 20px; margin: 0; accent-color: var(--action); }
     .tf-relay small { display: block; font-size: 12px; color: var(--label-2); }
+    .tf-dest { display: flex; align-items: center; gap: 12px; font-size: 14px; }
+    .tf-dest span { flex: none; }
+    .tf-dest select { flex: 1; min-width: 0; min-height: 44px; padding: 0 12px; border: 0; border-radius: 10px; background: var(--fill); color: var(--label); font: inherit; font-size: 16px; }
     .tf-progress { width: 100%; height: 8px; margin-top: 12px; accent-color: var(--action); }
     body.tf-dropping #tfDrop { outline: 2px dashed var(--blue); outline-offset: 3px; }
 
@@ -677,11 +681,11 @@ function getIphoneWebAppHtml() {
   <section class="stack" aria-label="원격 PC 화면">
     <div class="segmented" id="screenSeg">
       <button data-v="text" class="on" onclick="setScreenMode('text')">💬 채팅</button>
-      <button data-v="term1" onclick="setScreenMode('term1')">터미널 1</button>
       <button data-v="mon1" onclick="setScreenMode('mon1')">모니터 1</button>
       <button data-v="mon2" onclick="setScreenMode('mon2')">모니터 2</button>
-      <button data-v="term2" onclick="setScreenMode('term2')">터미널 2</button>
     </div>
+
+    <button type="button" class="live-open-btn" id="liveOpenBtn" onclick="openLiveControl()">🖱️ 직접 조작 (실시간 화면·키보드)</button>
 
     <!-- 화면을 누르면 그 위치를 PC 마우스로 실제 클릭합니다 (길게 누르면 클릭 종류 전환) -->
     <div class="viewer" id="viewerWrap" aria-describedby="screenHint">
@@ -727,10 +731,8 @@ function getIphoneWebAppHtml() {
   <div class="fs-bar" role="toolbar" aria-label="전체화면 조작">
     <div class="segmented" id="fsScreenSeg">
       <button data-v="text" class="on" onclick="setScreenMode('text')">채팅</button>
-      <button data-v="term1" onclick="setScreenMode('term1')">터미널 1</button>
       <button data-v="mon1" onclick="setScreenMode('mon1')">모니터 1</button>
       <button data-v="mon2" onclick="setScreenMode('mon2')">모니터 2</button>
-      <button data-v="term2" onclick="setScreenMode('term2')">터미널 2</button>
     </div>
     <div class="fs-row">
       <button class="fs-btn" id="fsClickBtn" onclick="cycleClickType()">클릭</button>
@@ -906,6 +908,8 @@ function getIphoneWebAppHtml() {
     </div>
 
     <div id="tfOut" hidden>
+      <label class="tf-dest"><span>PC에 저장할 곳</span><select id="tfDest"></select></label>
+      <p class="tf-status" id="tfDestPath"></p>
       <div class="card" id="tfDrop">
         <input type="file" id="tfFile" multiple hidden>
         <input type="file" id="tfDir" webkitdirectory hidden>
@@ -917,7 +921,7 @@ function getIphoneWebAppHtml() {
         <label class="tf-relay"><input type="checkbox" id="tfRelay"><span>다른 기기에도 보내기<small>PC에 저장하고, 다른 아이폰·노트북에서 바로 받을 수 있게 알립니다.</small></span></label>
       </div>
       <progress class="tf-progress" id="tfProgress" max="1" value="0" hidden></progress>
-      <p class="tf-status" id="tfSendStatus" role="status">PC의 다운로드 → 받은파일 폴더에 저장됩니다.</p>
+      <p class="tf-status" id="tfSendStatus" role="status"></p>
     </div>
 
     <div class="group-title">복사한 글</div>
@@ -940,7 +944,7 @@ function getIphoneWebAppHtml() {
         <span class="app-icon success">
           <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/></svg>
         </span>
-        <span class="row-body"><span class="row-name">클릭 잠금 해제</span><span class="row-meta">관리자 권한·TEWeb</span></span>
+        <span class="row-body"><span class="row-name">클릭 잠금 해제</span><span class="row-meta">안 풀리면 TEWeb 종료</span></span>
       </button>
       <button class="row" onclick="pressNo()">
         <span class="app-icon">
@@ -1041,7 +1045,7 @@ function getIphoneWebAppHtml() {
     var liveOn = true;
     var online = true;
     var hostName = '';
-    var captureMode = 'text';  // 'text'(채팅) | 'term1' | 'mon1' | 'mon2' | 'term2'
+    var captureMode = 'text';  // 'text'(채팅) | 'mon1' | 'mon2'
     var clickType = 'left';    // 클릭, 더블클릭, 우클릭, 드래그, 선택·복사
     var inputTarget = 'term';  // 'term' | 'pc'
     var busySnap = false;
@@ -1103,7 +1107,7 @@ function getIphoneWebAppHtml() {
       return data;
     }
 
-    // auto: 처음 열 때처럼 사용자가 고르지 않은 전환. 채팅 보기를 쓸 수 없으면 조용히 터미널 화면으로 돌린다.
+    // auto: 처음 열 때처럼 사용자가 고르지 않은 전환. 채팅 보기를 쓸 수 없으면 조용히 모니터 화면으로 돌린다.
     function setScreenMode(m, auto) {
       hideSelPin();
       captureMode = m;
@@ -1124,10 +1128,15 @@ function getIphoneWebAppHtml() {
         refreshText();
         return;
       }
-      // 모니터 전체는 한눈에 보이게 1배, 터미널은 글자가 잘 읽히게 1.75배
-      setZoom(m === 'mon1' || m === 'mon2' ? 100 : 175);
+      setZoom(100); // 모니터 전체가 한눈에 보이게
       el('placeholder').classList.remove('hidden');
       refreshScreen();
+    }
+
+    // 채팅 보기를 쓸 수 없을 때. 고른 작업에 보내려던 글이 PC 창으로 가지 않게 입력 대상은 터미널로 둔다.
+    function showMonitorForTerminal() {
+      setScreenMode(lastMonitor);
+      setTarget('term');
     }
 
     var tabletLayout = window.matchMedia('(min-width: 740px) and (min-height: 520px)');
@@ -1604,9 +1613,15 @@ function getIphoneWebAppHtml() {
     }
 
     // 화면 이미지 터치 시 해당 좌표로 PC 마우스 이동 및 실제 클릭 수행
+    var lastScreenTap = null;
     function handleScreenTap(e) {
       var point = screenPoint(e.clientX, e.clientY);
       if (!point) return;
+      // 손가락 두 번이 몇 픽셀 어긋나면 Windows가 더블클릭으로 보지 않으므로 두 번째는 첫 자리를 쓴다
+      if (clickType === 'left' && lastScreenTap && Date.now() - lastScreenTap.at < 400 && Math.hypot(e.clientX - lastScreenTap.x, e.clientY - lastScreenTap.y) < 36) {
+        point = lastScreenTap.point;
+        lastScreenTap = null;
+      } else lastScreenTap = { x: e.clientX, y: e.clientY, at: Date.now(), point: point };
       var relX = point.relX;
       var relY = point.relY;
 
@@ -1797,7 +1812,7 @@ function getIphoneWebAppHtml() {
       '#8e8e93', '#ff3b30', '#28a745', '#c93400', '#007aff', '#af52de', '#0090c0', '#aeaeb2'];
     var TERM_FONTS = [10.5, 11.5, 12.5, 14, 15.5, 17];
     var termFontIndex = 2;
-    var TEXT_OFF_MSG = '채팅 보기는 PC에서 VS Code를 한 번 완전히 껐다 켜면 켜져요. 그 전에는 터미널 화면으로 볼 수 있어요.';
+    var TEXT_OFF_MSG = '채팅 보기는 PC에서 VS Code를 한 번 완전히 껐다 켜면 켜져요. 그 전에는 모니터 화면으로 볼 수 있어요.';
 
     function xtermColor(c) {
       if (typeof c === 'string') return c;
@@ -1925,8 +1940,8 @@ function getIphoneWebAppHtml() {
         wrap.appendChild(pick);
       } else if (action === 'screen') {
         var screen = document.createElement('button');
-        screen.textContent = '터미널 화면으로 보기';
-        screen.onclick = function () { setScreenMode('term1'); };
+        screen.textContent = '모니터 화면으로 보기';
+        screen.onclick = function () { showMonitorForTerminal(); };
         wrap.appendChild(screen);
       }
       el('termText').classList.remove('grid');
@@ -1944,7 +1959,7 @@ function getIphoneWebAppHtml() {
         (data.alt ? ' · 전체 화면' : '');
       meta.title = data.sized === false ? 'PC 터미널 크기를 아직 몰라요. PC에서 터미널 크기를 한 번 바꾸거나 새 출력이 나오면 맞춰져요.' : '이 시각부터 받은 출력이에요. 그 전 내용은 터미널 화면에서 보세요.';
       if (!data.lines.length) {
-        renderTextEmpty('아직 받은 출력이 없어요. PC 터미널에 새 글자가 나오면 여기에 보여요. 그 전 내용은 터미널 화면에서 볼 수 있어요.', 'screen');
+        renderTextEmpty('아직 받은 출력이 없어요. PC 터미널에 새 글자가 나오면 여기에 보여요. 그 전 내용은 모니터 화면에서 볼 수 있어요.', 'screen');
         return true;
       }
       box.classList.toggle('grid', textState.noWrap);
@@ -1983,7 +1998,7 @@ function getIphoneWebAppHtml() {
       if (textState.busy) { textState.again = true; return; }
       var ui = window.AgentWorkspaceUI;
       // VS Code가 꺼져 대신 뜬 서버(standalone)에는 터미널이 없다
-      if (ui && !ui.available && textState.auto) { setScreenMode('term1'); return; }
+      if (ui && !ui.available && textState.auto) { showMonitorForTerminal(); return; }
       if (!ui || !ui.hasTarget) {
         textState.id = '';
         renderTextEmpty('작업실에서 열린 작업을 고르면 그 터미널 내용이 여기에 글자로 나와요.', 'pick');
@@ -1999,12 +2014,12 @@ function getIphoneWebAppHtml() {
         online = true;
         if (captureMode === 'text' && id === textState.id) {
           if (!data) {
-            if (textState.auto) setScreenMode('term1');
-            else renderTextEmpty('VS Code 연결을 기다리고 있어요. 그동안 터미널 화면으로 볼 수 있어요.', 'screen');
+            if (textState.auto) showMonitorForTerminal();
+            else renderTextEmpty('VS Code 연결을 기다리고 있어요. 그동안 모니터 화면으로 볼 수 있어요.', 'screen');
           } else if (data.available === false) {
             textState.available = false;
             if (textState.auto) {
-              setScreenMode('term1');
+              showMonitorForTerminal();
               showToast('채팅 보기는 PC에서 VS Code를 다시 켜면 쓸 수 있어요');
             } else {
               renderTextEmpty(TEXT_OFF_MSG, 'screen');
@@ -2054,11 +2069,11 @@ function getIphoneWebAppHtml() {
       if (!textState.hasNew) scrollTextToBottom();
     }
 
-    // 작업을 고르면 채팅 보기로 연다. 아직 채팅 보기를 쓸 수 없는 PC면 터미널 화면으로 연다.
+    // 작업을 고르면 채팅 보기로 연다. 아직 채팅 보기를 쓸 수 없는 PC면 모니터 화면으로 연다.
     function showSelectedTerminal() {
-      // Herdr 터미널은 VS Code 채팅 보기 설정과 상관없이 글자로 읽을 수 있고, 터미널 화면(VS Code)에는 없다
+      // Herdr 터미널은 VS Code 채팅 보기 설정과 상관없이 글자로 읽을 수 있다
       var inHerdr = window.AgentWorkspaceUI && AgentWorkspaceUI.selectedTerminalId.indexOf('herdr:') === 0;
-      setScreenMode(textState.available === false && !inHerdr ? 'term1' : 'text', true);
+      if (textState.available === false && !inHerdr) showMonitorForTerminal(); else setScreenMode('text', true);
     }
 
     // ---- 작업 알림 (웹 푸시) ----
@@ -2176,14 +2191,22 @@ function getIphoneWebAppHtml() {
       showToast(PRESS_NO_MSG[s] || '보내지 못했어요');
     }
 
+    function unlockMessage(result) {
+      var state = result && (result.state || (result.unlocked ? '0' : ''));
+      return state === '0' ? 'PC에서 입력할 창을 다시 선택했어요'
+        : state === 'closed' ? '은행 보안 프로그램을 종료하고 풀었어요'
+        : state === 'blocked' ? 'PC에서 관리자 도우미를 한 번 다시 설치해야 풀 수 있어요'
+        : state === 'refused' ? '은행 보안 프로그램이 종료되지 않았어요'
+        : state === 'other' ? '다른 프로그램이 막고 있어요'
+        : '보내지 못했어요';
+    }
+
     async function unlockClick() {
       showToast('클릭 잠금 해제 중…');
       var r = await postAction({ action: 'unlockClick' });
-      if (r && r.result && r.result.unlocked) {
-        showToast('PC에서 입력할 창을 다시 선택했어요');
-      } else {
-        showToast('보내지 못했어요');
-      }
+      var message = unlockMessage(r && r.result);
+      showToast(message);
+      return message;
     }
 
     async function enablePush() {
@@ -2250,7 +2273,7 @@ function getIphoneWebAppHtml() {
     loadState();
     setScreenMode('text', true);
     // 사파리가 백그라운드일 때는 캡처를 멈춰 PC와 배터리 부담을 줄인다
-    setInterval(function () { if (liveOn && !document.hidden) refreshScreen(); }, 700);
+    setInterval(function () { if (liveOn && !document.hidden && !window.liveControlOpen) refreshScreen(); }, 700);
     setInterval(function () { if (!document.hidden) loadState(); }, 3000);
     document.addEventListener('visibilitychange', function () {
       if (!document.hidden) { loadState(); refreshScreen(); }
@@ -2258,6 +2281,7 @@ function getIphoneWebAppHtml() {
   </script>
   <script src="/workspace-ui.js"></script>
   <script src="/transfer-ui.js"></script>
+  <script src="/live-ui.js"></script>
 </body>
 </html>`;
 }

@@ -29,7 +29,10 @@
 .ws-state-done { color: var(--green); }
 .ws-folder { display: block; font: 10px/1.5 ui-monospace, "Cascadia Mono", monospace; color: var(--label-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ws-task-note { margin: 0 12px 4px; color: var(--label-2); font-size: 12px; line-height: 1.45; }
-.ws-task-actions { display: flex; justify-content: flex-end; gap: 12px; padding: 0 10px; }
+.ws-task-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 0 12px; padding: 0 10px; }
+.ws-close-name { margin: 0 0 10px; font-size: 16px; font-weight: 650; overflow-wrap: anywhere; }
+.ws-close-warn { margin: 0 0 10px; color: var(--red); font-size: 14px; font-weight: 600; line-height: 1.45; }
+.ws-button.ws-close-button { background: #c5362e; color: #fff; }
 .ws-text { font: inherit; font-size: 13px; color: var(--blue); cursor: pointer; min-height: 44px; min-width: 44px; background: none; border: 0; padding: 5px 2px; }
 .ws-danger { color: var(--red); }
 .ws-footer { display: flex; justify-content: space-between; gap: 8px; }

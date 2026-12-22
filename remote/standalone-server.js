@@ -13,6 +13,9 @@ const extensionDir = fs.existsSync(sourceExtensionDir) ? sourceExtensionDir : pa
 const { isAllowedRequest, setSecurityHeaders } = require(path.join(extensionDir, 'remote-guard.js'));
 const { createFileTransfer } = require(path.join(extensionDir, 'file-transfer.js'));
 const { Outbox, showToast } = require(path.join(extensionDir, 'outbox.js'));
+const { ReceiveDest } = require(path.join(extensionDir, 'receive-dest.js'));
+const { createLiveControl } = require(path.join(extensionDir, 'live-control.js'));
+const liveControl = createLiveControl({ script: path.join(path.dirname(PC_CONTROL_PS1), 'live-control.ps1') });
 const outbox = new Outbox(path.join(process.env.LOCALAPPDATA || '', 'vscode-remote', 'outbox'));
 
 // 글은 명령줄에 싣지 않고 표준 입출력(UTF-8)으로만 주고받는다
@@ -29,15 +32,19 @@ function runClipboard(script, input) {
   });
 }
 
+function savedRoots() {
+  try {
+    const roots = JSON.parse(fs.readFileSync(path.join(process.env.LOCALAPPDATA || '', 'vscode-remote', 'transfer-roots.json'), 'utf8'));
+    return Array.isArray(roots) ? roots.filter(r => typeof r === 'string' && path.isAbsolute(r)) : [];
+  } catch (_) { return []; }
+}
+const receiveDest = new ReceiveDest({ file: path.join(process.env.LOCALAPPDATA || '', 'vscode-remote', 'receive-dest.json'), getRoots: savedRoots });
 const handleFileTransfer = createFileTransfer({
   outbox,
-  onReceived: (count, folder) => showToast(`파일 ${count}개를 받았습니다`, '누르면 받은파일 폴더가 열립니다.', folder),
-  getRoots() {
-    try {
-      const roots = JSON.parse(fs.readFileSync(path.join(process.env.LOCALAPPDATA || '', 'vscode-remote', 'transfer-roots.json'), 'utf8'));
-      return Array.isArray(roots) ? roots.filter(r => typeof r === 'string' && path.isAbsolute(r)) : [];
-    } catch (_) { return []; }
-  },
+  receivedItems: new Outbox(path.join(process.env.LOCALAPPDATA || '', 'vscode-remote', 'received'), 30 * 24 * 60 * 60 * 1000),
+  dest: receiveDest,
+  onReceived: (count, d) => showToast(`파일 ${count}개를 받았습니다`, `${d.name}에 저장했습니다. 누르면 폴더가 열립니다.`, d.dir),
+  getRoots: savedRoots,
   readClipboard: () => runClipboard('[Console]::Out.Write((Get-Clipboard -Raw))'),
   writeClipboard: text => runClipboard('Set-Clipboard -Value ([Console]::In.ReadToEnd())', text)
 });
@@ -155,7 +162,7 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  if (req.method === 'GET' && ['/workspace-ui.js', '/transfer-ui.js', '/workspace-ui.css', '/icon-180.png', '/icon-512.png'].includes(req.url)) {
+  if (req.method === 'GET' && ['/workspace-ui.js', '/transfer-ui.js', '/live-ui.js', '/workspace-ui.css', '/live-ui.css', '/icon-180.png', '/icon-512.png'].includes(req.url)) {
     try {
       const types = { '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png' };
       res.writeHead(200, { 'Content-Type': types[path.extname(req.url)] });
@@ -263,6 +270,7 @@ function getHtml() {
   return '<h1>Remote Server Running</h1>';
 }
 
+server.on('upgrade', liveControl.upgrade);
 // 큰 파일을 올릴 때 기본 제한(5분)에 끊기지 않게 한다
 server.requestTimeout = 60 * 60 * 1000;
 server.on('error', () => process.exit(0));
@@ -276,6 +284,7 @@ server.once('listening', () => {
       try {
         if (fs.readFileSync(HANDOFF_FILE, 'utf8') !== 'vscode') return;
         clearInterval(handoff);
+        liveControl.close();
         server.close();
       } catch (_) {}
     }, 500);

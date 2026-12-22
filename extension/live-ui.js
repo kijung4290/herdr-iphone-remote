@@ -1,0 +1,591 @@
+/* 직접 조작 화면: 실시간 화면, 터치·마우스·키보드 전달 */
+(function () {
+  'use strict';
+  const $ = id => document.getElementById(id);
+  // 빈 칸에서도 지우기 키를 알아채려고 넣어 두는, 보이지 않는 글자. 빈칸 종류를 쓰면 아이폰이 '빈칸 두 번 = 마침표'로 바꿀 수 있다.
+  const MARK = '\u200b', MARKS = MARK + MARK;
+  const isMac = /Mac/.test(navigator.platform) && !navigator.maxTouchPoints;
+  const coarse = window.matchMedia('(pointer: coarse)').matches;
+
+  const root = document.createElement('div');
+  root.id = 'live';
+  root.hidden = true;
+  root.setAttribute('role', 'dialog');
+  root.setAttribute('aria-label', 'PC 직접 조작');
+  root.innerHTML = '<div id="liveStage" tabindex="0"><canvas id="liveCanvas"></canvas><div id="liveDotCursor" hidden></div><div id="liveRing"></div><div id="liveNotice" role="status"></div></div>' +
+    '<div id="liveBarred" role="alert" hidden></div>' +
+    '<div id="liveTypeRow"><textarea rows="1" id="liveKeys" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="PC에 입력"></textarea><button type="button" id="liveTypeDone">완료</button></div>' +
+    '<div class="live-bar" id="liveKeyBar" hidden></div><div class="live-bar" id="liveMainBar"></div>';
+  document.body.appendChild(root);
+  const stage = $('liveStage'), canvas = $('liveCanvas'), ctx = canvas.getContext('2d', { alpha: false }), dot = $('liveDotCursor'), keysBox = $('liveKeys');
+
+  let ws = null, opened = false, retry = 0, retryTimer = null, beat = null, painting = Promise.resolve();
+  let pad = false;
+  try { pad = localStorage.getItem('live_pad') === '1'; } catch (_) {}
+  let screen = 0, screens = 1;
+  let view = { zoom: 1, x: 0, y: 0 };
+  let cursor = { x: 0, y: 0 };
+  let focus = null; // 마지막으로 누른 자리(PC 픽셀). 글자를 치는 동안 이곳이 보이게 한다.
+  let noticeTimer = null, locked = false;
+
+  function send(message) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(message)); }
+  function notice(text, ms) {
+    clearTimeout(noticeTimer);
+    $('liveNotice').textContent = text;
+    $('liveNotice').hidden = !text;
+    if (text && ms) noticeTimer = setTimeout(() => notice(locked ? LOCKED : ''), ms);
+  }
+  const LOCKED = 'PC가 잠겨 있거나 관리자 확인 창이 떠 있습니다. Windows가 보호하는 화면이라 PC에서 직접 풀어야 합니다.';
+
+  // ---------- 연결 ----------
+  function connect() {
+    clearTimeout(retryTimer);
+    if (!opened || ws) return;
+    notice('PC 화면에 연결하는 중…');
+    const socket = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/api/live');
+    ws = socket;
+    socket.binaryType = 'arraybuffer';
+    socket.onopen = () => {
+      send(['s', screen]);
+      clearInterval(beat);
+      beat = setInterval(() => send(['h']), 1000); // 이것이 3초 끊기면 PC가 눌린 키를 모두 뗀다
+    };
+    socket.onmessage = e => {
+      if (ws !== socket) return;
+      const bytes = new Uint8Array(e.data);
+      if (bytes[0] === 2) status(JSON.parse(new TextDecoder().decode(bytes.subarray(1))));
+      else if (bytes[0] === 1) painting = painting.then(() => paint(e.data)).catch(() => {}).then(() => { if (ws === socket) send(['a']); });
+    };
+    socket.onclose = e => {
+      if (ws !== socket) return;
+      ws = null;
+      clearInterval(beat);
+      forget();
+      if (!opened) return;
+      if (e.code === 4001) { notice('다른 기기에서 직접 조작을 시작해 연결을 넘겼습니다. 다시 하려면 나갔다가 들어오세요.'); return; }
+      retry++;
+      if (retry > 6) { notice('연결하지 못했습니다. PC와 Tailscale 상태를 확인하고 다시 들어와 주세요.'); return; }
+      notice('연결이 끊겨 다시 잇는 중…');
+      retryTimer = setTimeout(connect, Math.min(5000, 400 * retry * retry));
+    };
+  }
+  function disconnect() {
+    clearTimeout(retryTimer);
+    clearInterval(beat);
+    if (ws) { const old = ws; send(['x']); ws = null; old.close(); }
+    forget();
+  }
+
+  function status(m) {
+    if (m.screens) {
+      screens = m.screens;
+      screen = m.screen;
+      $('liveScreen').hidden = screens < 2;
+      $('liveScreen').textContent = '모니터 ' + (screen + 1);
+    }
+    if (m.locked !== undefined) { locked = m.locked; notice(locked ? LOCKED : ''); }
+    if (m.barred !== undefined) showBarred(m.barred);
+    if (m.blocked) clickAsAdmin();
+  }
+
+  function showBarred(by) {
+    const box = $('liveBarred');
+    box.hidden = !by;
+    const bank = /^TEWeb/i.test(by || '');
+    box.textContent = !by ? '' : bank
+      ? '은행 보안 프로그램(' + by + ')이 PC의 마우스와 키보드 입력을 막고 있습니다. 채팅으로 보내는 글은 지금도 됩니다.'
+      : 'PC 맨 앞에 있는 창(' + by + ')이 입력을 막고 있습니다. 누르기는 관리자 도우미로 다시 시도합니다.';
+    if (bank) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.id = 'liveUnlock';
+      b.textContent = '보안 프로그램 종료하고 풀기';
+      b.onclick = async () => {
+        b.disabled = true;
+        b.textContent = '푸는 중…';
+        const message = await unlockClick();
+        notice(message, 5000);
+        b.disabled = false;
+        b.textContent = '보안 프로그램 종료하고 풀기';
+      };
+      box.append(b);
+    }
+    layout();
+  }
+
+  // 관리자 권한 창이나 보안 프로그램이 앞에 있어 PC가 누르기를 무시했다. 기본 화면과 같은 관리자 도우미로 다시 누른다.
+  let lastClick = null;
+  async function clickAsAdmin() {
+    const c = lastClick;
+    if (!c || Date.now() - c.at > 2000) { if (!$('liveNotice').textContent.includes('막')) notice('관리자 권한 창이나 보안 프로그램이 입력을 막고 있습니다. 누르기만 됩니다.', 4000); return; }
+    lastClick = null;
+    try {
+      const res = await fetch('/api/action', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'mouseClick', mode: 'mon' + (screen + 1), relX: c.x, relY: c.y, clickType: c.button === 1 ? 'right' : 'left' }) });
+      const data = await res.json();
+      notice(data.ok && data.result && data.result.clicked ? '막는 창이 있어 관리자 도우미로 눌렀습니다.' : '관리자 도우미로도 누르지 못했습니다.', 4000);
+    } catch (_) { notice('PC에 연결하지 못했습니다.', 4000); }
+  }
+
+  async function paint(data) {
+    const v = new DataView(data);
+    const w = v.getUint16(1, true), h = v.getUint16(3, true);
+    const count = v.getUint8(9);
+    let at = 10;
+    const parts = [];
+    for (let i = 0; i < count; i++) {
+      const x = v.getUint16(at, true), y = v.getUint16(at + 2, true), size = v.getUint32(at + 8, true);
+      parts.push(createImageBitmap(new Blob([new Uint8Array(data, at + 12, size)], { type: 'image/jpeg' })).then(image => ({ x, y, image })));
+      at += 12 + size;
+    }
+    const images = await Promise.all(parts);
+    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; startView = true; }
+    images.forEach(p => { ctx.drawImage(p.image, p.x, p.y); p.image.close(); });
+    cursor = { x: v.getInt16(5, true), y: v.getInt16(7, true) };
+    if (startView) { startView = false; firstView(); }
+    if (count) retry = 0; // 화면이 실제로 와야 연결된 것이다
+    if (count && !locked && $('liveNotice').textContent.includes('연결')) notice('');
+    layout();
+  }
+
+  // ---------- 화면 배치 ----------
+  let startView = true;
+  // 휴대폰을 세워 들면 모니터 전체가 손톱만 해지므로, 처음부터 커서 둘레를 확대해 보여 준다
+  function firstView() {
+    const tall = stage.clientHeight / (canvas.height * fit());
+    view = { zoom: coarse && tall > 1.6 ? Math.min(2.4, tall) : 1, x: 0, y: 0 };
+    focus = null;
+    const scale = fit() * view.zoom, inside = cursor.x >= 0 && cursor.x < canvas.width && cursor.y >= 0 && cursor.y < canvas.height;
+    const at = inside ? cursor : { x: canvas.width / 2, y: canvas.height / 2 };
+    view.x = stage.clientWidth / 2 - at.x * scale;
+    view.y = stage.clientHeight / 2 - at.y * scale;
+  }
+  let typingAt = null; // 키보드가 막 올라왔을 때만 잠깐 쓴다 (그 뒤에는 손으로 밀 수 있어야 한다)
+  function showTypingSpot() { typingAt = focus; layout(); typingAt = null; }
+  function fit() { return canvas.width ? Math.min(stage.clientWidth / canvas.width, stage.clientHeight / canvas.height) : 1; }
+  const clamp = (n, a, b) => Math.max(a, Math.min(b, n));
+  function layout() {
+    const scale = fit() * view.zoom, w = canvas.width * scale, h = canvas.height * scale;
+    const sw = stage.clientWidth, sh = stage.clientHeight;
+    // 터치패드 방식에서는 확대한 화면이 커서를 따라간다
+    const follow = pad ? cursor : typingAt;
+    if (follow && view.zoom > 1 && !gesture.pinching) {
+      const cx = view.x + follow.x * scale, cy = view.y + follow.y * scale, mx = sw * 0.22, my = sh * 0.22;
+      if (cx < mx) view.x += mx - cx; else if (cx > sw - mx) view.x -= cx - (sw - mx);
+      if (cy < my) view.y += my - cy; else if (cy > sh - my) view.y -= cy - (sh - my);
+    }
+    view.x = w <= sw ? (sw - w) / 2 : clamp(view.x, sw - w, 0);
+    view.y = h <= sh ? (sh - h) / 2 : clamp(view.y, sh - h, 0);
+    canvas.style.transform = 'translate(' + view.x + 'px,' + view.y + 'px) scale(' + scale + ')';
+    dot.hidden = cursor.x < 0 || cursor.y < 0 || cursor.x >= canvas.width || cursor.y >= canvas.height;
+    dot.style.transform = 'translate(' + (view.x + cursor.x * scale) + 'px,' + (view.y + cursor.y * scale) + 'px)';
+  }
+  function toScreen(clientX, clientY) {
+    const r = stage.getBoundingClientRect(), scale = fit() * view.zoom;
+    return [clamp((clientX - r.left - view.x) / (canvas.width * scale), 0, 1), clamp((clientY - r.top - view.y) / (canvas.height * scale), 0, 1)];
+  }
+  function moveTo(e) { const p = toScreen(e.clientX, e.clientY); send(['m', p[0], p[1]]); }
+
+  // 아이폰 키보드가 올라오면 보이는 만큼만 쓴다
+  function resize() {
+    if (!opened) return;
+    const vv = window.visualViewport;
+    if (vv) { root.style.height = vv.height + 'px'; root.style.transform = 'translateY(' + vv.offsetTop + 'px)'; }
+    if (root.classList.contains('typing')) showTypingSpot(); else layout();
+  }
+  if (window.visualViewport) { visualViewport.addEventListener('resize', resize); visualViewport.addEventListener('scroll', resize); }
+  window.addEventListener('resize', resize);
+
+  // ---------- 눌러 둔 보조 키 (Ctrl·Alt·Shift) ----------
+  const mods = new Set();
+  function toggleMod(code) { if (mods.has(code)) mods.delete(code); else mods.add(code); showMods(); }
+  function showMods() { root.querySelectorAll('[data-mod]').forEach(b => b.setAttribute('aria-pressed', String(mods.has(b.dataset.mod)))); }
+  function withMods(run) {
+    const used = Array.from(mods);
+    used.forEach(c => send(['k', c, 1]));
+    run();
+    used.reverse().forEach(c => send(['k', c, 0]));
+    if (used.length) { mods.clear(); showMods(); }
+  }
+  function tap(code) { withMods(() => { send(['k', code, 1]); send(['k', code, 0]); }); }
+  function combo(codes) { codes.forEach(c => send(['k', c, 1])); codes.slice().reverse().forEach(c => send(['k', c, 0])); }
+  // button: 0 왼쪽, 1 오른쪽, 2 가운데
+  function click(button, times) {
+    const at = pad || !focus ? cursor : focus;
+    lastClick = { x: clamp(at.x / canvas.width, 0, 1), y: clamp(at.y / canvas.height, 0, 1), button, at: Date.now() };
+    withMods(() => { for (let i = 0; i < (times || 1); i++) { send(['b', button, 1]); send(['b', button, 0]); } });
+  }
+
+  // ---------- 터치 ----------
+  const TAP_SLOP = 11; // 이만큼은 흔들려도 누른 것으로 본다
+  const touches = new Map();
+  const gesture = { kind: 'done', pinching: false, start: 0, timer: null, held: false, second: false, base: null, last: null };
+  let lastTap = null, wheelX = 0, wheelY = 0, restX = 0, restY = 0;
+  function center() { const p = Array.from(touches.values()); return { x: (p[0].x + p[1].x) / 2, y: (p[0].y + p[1].y) / 2, d: Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y) }; }
+  function dropHeld() { if (gesture.held) { send(['b', 0, 0]); gesture.held = false; } }
+  function pointAt(x, y) { const p = toScreen(x, y); send(['m', p[0], p[1]]); focus = { x: p[0] * canvas.width, y: p[1] * canvas.height }; }
+  function ring(x, y, hold) {
+    const r = $('liveRing'), b = stage.getBoundingClientRect();
+    r.className = '';
+    void r.offsetWidth; // 같은 자리를 또 눌러도 표시가 다시 나오게
+    r.style.left = (x - b.left) + 'px'; r.style.top = (y - b.top) + 'px';
+    r.className = hold ? 'hold' : 'tap';
+  }
+  function scrollBy(dx, dy) {
+    wheelX -= dx * 3; wheelY += dy * 3;
+    const x = Math.trunc(wheelX / 20) * 20, y = Math.trunc(wheelY / 20) * 20;
+    if (x || y) { send(['w', x, y]); wheelX -= x; wheelY -= y; }
+  }
+  // 확대한 화면은 먼저 움직이고, 끝에 닿아 못 움직인 만큼만 PC를 스크롤한다
+  function panOrScroll(dx, dy) {
+    const x = view.x, y = view.y;
+    view.x += dx; view.y += dy;
+    layout();
+    const leftY = dy - (view.y - y);
+    if (Math.abs(leftY) > 0.5) {
+      if (!gesture.aimed) { gesture.aimed = true; pointAt(gesture.sx, gesture.sy); } // 손가락 아래 창이 스크롤되게
+      scrollBy(0, leftY);
+    }
+  }
+
+  // kind: '' 아직 모름 → 'move' 밀기 | 'hold' 길게 누름 | 'drag' 잡고 끌기 | 'two' 두 손가락 | 'done'
+  function touchDown(e) {
+    touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    clearTimeout(gesture.timer);
+    if (touches.size === 1) {
+      flush(); // 치던 글자를 먼저 넣고 자리를 옮긴다
+      Object.assign(gesture, { kind: '', start: Date.now(), pinching: false, aimed: false, sx: e.clientX, sy: e.clientY });
+      gesture.second = !!lastTap && Date.now() - lastTap.at < 350 && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 36;
+      wheelX = wheelY = restX = restY = 0;
+      gesture.timer = setTimeout(() => { if (gesture.kind === '' && touches.size === 1) { gesture.kind = 'hold'; ring(e.clientX, e.clientY, true); } }, 420);
+    } else if (touches.size === 2) {
+      dropHeld();
+      gesture.kind = 'two';
+      gesture.scrolling = false;
+      gesture.base = Object.assign(center(), { zoom: view.zoom, vx: view.x, vy: view.y });
+      gesture.last = gesture.base;
+    }
+  }
+
+  function startDrag() {
+    gesture.kind = 'drag';
+    if (!pad) pointAt(gesture.sx, gesture.sy);
+    gesture.held = true;
+    send(['b', 0, 1]);
+  }
+
+  function touchMove(e) {
+    const t = touches.get(e.pointerId);
+    if (!t) return;
+    const dx = e.clientX - t.x, dy = e.clientY - t.y;
+    t.x = e.clientX; t.y = e.clientY;
+    if (gesture.kind === 'two') { if (touches.size === 2) twoFingers(); return; }
+    if (gesture.kind === 'done') return;
+    if (gesture.kind === '' || gesture.kind === 'hold') {
+      if (Math.hypot(t.x - gesture.sx, t.y - gesture.sy) < TAP_SLOP) return;
+      clearTimeout(gesture.timer);
+      // 길게 누른 뒤, 또는 두 번째 탭에서 움직이면 잡고 끌기
+      if (gesture.kind === 'hold' || gesture.second) startDrag(); else gesture.kind = 'move';
+    }
+    if (pad) {
+      // 천천히 움직이면 정밀하게, 빠르게 움직이면 멀리
+      const speed = Math.hypot(dx, dy), gain = (0.9 + Math.min(2.4, speed / 7)) / Math.max(0.5, Math.min(1.6, fit() * view.zoom * 1.6));
+      restX += dx * gain; restY += dy * gain;
+      const ix = Math.trunc(restX), iy = Math.trunc(restY);
+      if (ix || iy) { send(['r', ix, iy]); restX -= ix; restY -= iy; }
+    } else if (gesture.kind === 'drag') moveTo(e);
+    else panOrScroll(dx, dy);
+  }
+
+  function twoFingers() {
+    const c = center(), b = gesture.base;
+    if (!gesture.pinching && !gesture.scrolling) {
+      const spread = Math.abs(c.d - b.d), slide = Math.hypot(c.x - b.x, c.y - b.y);
+      if (spread < 14 && slide < 10) return;
+      gesture.pinching = spread > slide;
+      gesture.scrolling = !gesture.pinching;
+      if (gesture.scrolling && !pad) pointAt(b.x, b.y);
+      gesture.last = c;
+    }
+    if (gesture.pinching) { // 벌리면 확대, 벌린 채 움직이면 화면 이동
+      const r = stage.getBoundingClientRect(), zoom = clamp(b.zoom * c.d / b.d, 1, 6), k = zoom / b.zoom;
+      view.zoom = zoom;
+      view.x = (c.x - r.left) - ((b.x - r.left) - b.vx) * k;
+      view.y = (c.y - r.top) - ((b.y - r.top) - b.vy) * k;
+      layout();
+    } else scrollBy(c.x - gesture.last.x, c.y - gesture.last.y);
+    gesture.last = c;
+  }
+
+  function touchUp(e, cancelled) {
+    if (!touches.delete(e.pointerId)) return;
+    clearTimeout(gesture.timer);
+    const kind = gesture.kind;
+    if (kind === 'two') {
+      if (touches.size) return;
+      if (!gesture.pinching && !gesture.scrolling && !cancelled && Date.now() - gesture.start < 400) { ring(gesture.last.x, gesture.last.y); click(1); } // 두 손가락 톡 = 우클릭
+      gesture.kind = 'done'; gesture.pinching = false;
+      layout();
+      return;
+    }
+    gesture.kind = 'done';
+    if (kind === 'drag') { dropHeld(); return; }
+    if (cancelled || kind === 'move' || kind === 'done') return;
+    // Windows는 두 클릭이 4픽셀 안이어야 더블클릭으로 본다. 손가락은 그만큼 정확할 수 없으므로 두 번째는 첫 자리를 그대로 쓴다.
+    const again = gesture.second && kind !== 'hold';
+    const spot = again ? lastTap : { x: gesture.sx, y: gesture.sy };
+    if (!pad && !again) pointAt(spot.x, spot.y);
+    ring(spot.x, spot.y);
+    click(kind === 'hold' ? 1 : 0);
+    lastTap = kind === 'hold' ? null : { x: spot.x, y: spot.y, at: Date.now() };
+    if (root.classList.contains('typing')) resetKeys(); // 다른 칸을 눌렀으니 앞에 친 글자는 더 고치지 않는다
+  }
+  // 화면이나 단추를 눌러도 아이폰 키보드가 내려가지 않게 한다
+  stage.addEventListener('touchend', e => e.preventDefault(), { passive: false });
+  stage.addEventListener('mousedown', e => e.preventDefault());
+
+  // ---------- 마우스·펜·터치 구분 ----------
+  let lastMove = 0;
+  stage.addEventListener('pointerdown', e => {
+    e.preventDefault();
+    stage.classList.toggle('mouse', e.pointerType === 'mouse');
+    try { stage.setPointerCapture(e.pointerId); } catch (_) {}
+    if (e.pointerType !== 'mouse') { touchDown(e); return; }
+    if (document.activeElement !== stage) stage.focus({ preventScroll: true });
+    moveTo(e);
+    mouseButtons(e.buttons);
+  });
+  stage.addEventListener('pointermove', e => {
+    if (e.pointerType !== 'mouse') { touchMove(e); return; }
+    stage.classList.add('mouse');
+    mouseButtons(e.buttons); // 두 번째 단추는 pointerdown 대신 여기로 온다
+    const now = performance.now();
+    if (now - lastMove < 12 && !e.buttons) return;
+    lastMove = now;
+    moveTo(e);
+  });
+  stage.addEventListener('pointerup', e => { if (e.pointerType !== 'mouse') touchUp(e); else { moveTo(e); mouseButtons(e.buttons); } });
+  stage.addEventListener('pointercancel', e => { if (e.pointerType !== 'mouse') touchUp(e, true); else mouseButtons(0); });
+  let pressed = 0;
+  function mouseButtons(buttons) {
+    [[1, 0], [2, 2], [4, 1]].forEach(([mask, id]) => {
+      // PC 쪽 번호: 0 왼쪽, 1 오른쪽, 2 가운데
+      const pc = id === 2 ? 1 : id === 1 ? 2 : 0;
+      if ((buttons & mask) !== (pressed & mask)) send(['b', pc, buttons & mask ? 1 : 0]);
+    });
+    pressed = buttons & 7;
+  }
+  stage.addEventListener('contextmenu', e => e.preventDefault());
+  stage.addEventListener('wheel', e => {
+    e.preventDefault();
+    const unit = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? 400 : 1;
+    send(['w', Math.round(e.deltaX * unit * 1.2), Math.round(-e.deltaY * unit * 1.2)]);
+  }, { passive: false });
+
+  // ---------- 노트북 키보드 ----------
+  const down = new Set();
+  function codeOf(e) {
+    if (e.key === 'HangulMode') return 'Lang1'; // 한/영 키는 오른쪽 Alt 자리로 온다
+    if (e.key === 'HanjaMode') return 'Lang2';
+    if (isMac) return { MetaLeft: 'ControlLeft', MetaRight: 'ControlLeft' }[e.code] || e.code;
+    return e.code;
+  }
+  function physical(e) { return opened && document.activeElement === stage; }
+  window.addEventListener('keydown', e => {
+    if (!physical(e)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const code = codeOf(e);
+    if (!code) return;
+    // 맥은 Command를 누른 동안 다른 키의 '뗌'을 알려 주지 않고, 한/영 키도 뗌이 오지 않는다
+    if (code.startsWith('Lang') || (isMac && e.metaKey && !e.code.startsWith('Meta'))) { if (!e.repeat) { send(['k', code, 1]); send(['k', code, 0]); } return; }
+    down.add(code);
+    send(['k', code, 1]);
+  }, true);
+  window.addEventListener('keyup', e => {
+    const code = codeOf(e);
+    if (!opened || !down.delete(code)) return;
+    e.preventDefault();
+    send(['k', code, 0]);
+  }, true);
+  function forget() { down.clear(); pressed = 0; mods.clear(); touches.clear(); gesture.held = false; gesture.kind = 'done'; clearTimeout(gesture.timer); showMods(); }
+  window.addEventListener('blur', () => { if (opened) { send(['x']); down.clear(); pressed = 0; } });
+
+  // ---------- 휴대폰 키보드 ----------
+  // 아이폰 한글은 'ㅎ→하→한'처럼 이미 넣은 글자를 바꾼다. 마지막 한글 글자는 다음 글자가 오거나 잠시 멈출 때 보내고,
+  // 그 뒤에 또 바뀌면 PC에서 지우고 다시 넣는다. 조합 신호를 주지 않는 브라우저에서도 똑같이 동작한다.
+  let sentText = [], holdTimer = null;
+  const HANGUL = /[\u1100-\u11ff\u3130-\u318f\uac00-\ud7a3]/;
+  const JAMO = { ㅂ: 'Q', ㅈ: 'W', ㄷ: 'E', ㄱ: 'R', ㅅ: 'T', ㅛ: 'Y', ㅕ: 'U', ㅑ: 'I', ㅐ: 'O', ㅔ: 'P', ㅁ: 'A', ㄴ: 'S', ㅇ: 'D', ㄹ: 'F', ㅎ: 'G', ㅗ: 'H', ㅓ: 'J', ㅏ: 'K', ㅣ: 'L', ㅋ: 'Z', ㅌ: 'X', ㅊ: 'C', ㅍ: 'V', ㅠ: 'B', ㅜ: 'N', ㅡ: 'M' };
+  // 사파리는 칸에 들어갈 때 커서를 맨 앞에 둔다. 표시 글자 앞에 쳐도 읽을 수 있게 위치를 가정하지 않고, 커서도 뒤로 옮긴다.
+  function caretToEnd() { if (document.activeElement === keysBox) keysBox.setSelectionRange(keysBox.value.length, keysBox.value.length); }
+  function resetKeys(text) { clearTimeout(holdTimer); if (!text) sentText = []; keysBox.value = MARKS + (text || ''); caretToEnd(); }
+  function currentText() { return Array.from(keysBox.value.split(MARK).join('').normalize('NFC')); }
+  function sync(target) {
+    let same = 0;
+    while (same < target.length && same < sentText.length && target[same] === sentText[same]) same++;
+    for (let i = sentText.length; i > same; i--) { send(['k', 'Backspace', 1]); send(['k', 'Backspace', 0]); }
+    const add = target.slice(same).join('');
+    if (add) send(['t', add]);
+    sentText = target;
+  }
+  function flush() { clearTimeout(holdTimer); sync(currentText()); }
+  keysBox.addEventListener('input', e => {
+    clearTimeout(holdTimer);
+    const text = currentText(), last = text[text.length - 1];
+    if (keysBox.value.split(MARK).length - 1 < 2) { // 넣어 둔 글자까지 지웠다
+      if (!text.length && !sentText.length) { tap('Backspace'); resetKeys(); return; } // 빈 칸에서 지우기 = PC에서 지우기
+      if (!e.isComposing) resetKeys(text.join(''));
+    }
+    if (mods.size && text.length > sentText.length) { // Ctrl을 켜고 글자를 치면 단축키로
+      const code = JAMO[last] || (/^[a-z]$/i.test(last) ? last.toUpperCase() : ''), digit = /^\d$/.test(last);
+      if (code || digit) { tap(digit ? 'Digit' + last : 'Key' + code); resetKeys(); return; }
+    }
+    if (last && HANGUL.test(last)) {
+      const ready = text.slice(0, -1);
+      // 이미 보낸 글자가 이어서 조합되는 중이면 그대로 두고, 다음 글자로 넘어갔으면 앞 글자까지 보낸다
+      if (ready.length >= sentText.length || ready.some((c, i) => c !== sentText[i])) sync(ready);
+      holdTimer = setTimeout(flush, 300);
+    } else {
+      sync(text);
+      if (text.length > 200 && !e.isComposing) resetKeys();
+    }
+  });
+  keysBox.addEventListener('keydown', e => {
+    if (e.isComposing || e.keyCode === 229) return;
+    const plain = e.key.length === 1 || e.key === 'Backspace' || e.key === 'Unidentified' || ['Shift', 'Control', 'Alt', 'Meta', 'CapsLock'].includes(e.key);
+    const shortcut = (e.ctrlKey || e.metaKey || e.altKey) && e.key.length === 1;
+    if (plain && !shortcut) return;
+    e.preventDefault();
+    flush();
+    const code = e.code || (e.key === 'Enter' ? 'Enter' : '');
+    if (!code) return;
+    const extra = [[e.ctrlKey || e.metaKey, 'ControlLeft'], [e.altKey, 'AltLeft'], [e.shiftKey, 'ShiftLeft']].filter(m => m[0]).map(m => m[1]);
+    if (extra.length) combo(extra.concat(code)); else tap(code);
+    resetKeys();
+  });
+  keysBox.addEventListener('blur', () => { flush(); root.classList.remove('typing'); $('liveType').setAttribute('aria-pressed', 'false'); });
+  keysBox.addEventListener('focus', () => { caretToEnd(); setTimeout(caretToEnd, 0); });
+  keysBox.addEventListener('focus', () => { root.classList.add('typing'); $('liveType').setAttribute('aria-pressed', 'true'); });
+
+  // ---------- 단추 ----------
+  function addButton(bar, text, run, options) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = text;
+    Object.assign(b, options && options.id ? { id: options.id } : {});
+    if (options && options.mod) { b.dataset.mod = options.mod; b.setAttribute('aria-pressed', 'false'); }
+    if (options && options.cls) b.className = options.cls;
+    if (options && options.label) b.setAttribute('aria-label', options.label);
+    // 키보드가 떠 있을 때 단추를 눌러도 키보드가 내려가지 않게 한다
+    b.addEventListener('pointerdown', e => { e.preventDefault(); });
+    b.addEventListener('mousedown', e => e.preventDefault());
+    if (!options || !options.native) b.addEventListener('touchend', e => e.preventDefault(), { passive: false });
+    // 끌기 직후나 빠르게 연달아 누르면 브라우저가 click을 만들지 않을 때가 있어, 터치는 손을 뗄 때 바로 실행한다.
+    // 키보드 띄우기·전체화면은 브라우저가 진짜 click에서만 확실히 허락하므로 그대로 둔다.
+    let from = null, doneAt = 0;
+    if (!options || !options.native) {
+      b.addEventListener('pointerdown', e => { if (e.pointerType !== 'mouse') from = { id: e.pointerId, x: e.clientX, y: e.clientY }; });
+      b.addEventListener('pointercancel', () => { from = null; });
+      b.addEventListener('pointerup', e => {
+        const near = from && from.id === e.pointerId && Math.hypot(e.clientX - from.x, e.clientY - from.y) < 12;
+        from = null;
+        if (near) { doneAt = performance.now(); run(); }
+      });
+    }
+    b.onclick = () => { if (performance.now() - doneAt > 600 || !doneAt) run(); };
+    $(bar).appendChild(b);
+    return b;
+  }
+  const key = (text, code, label) => addButton('liveKeyBar', text, () => { flush(); tap(code); resetKeys(); }, { label });
+  const chord = (text, codes) => addButton('liveKeyBar', text, () => { flush(); combo(codes); resetKeys(); });
+  key('Esc', 'Escape'); key('Tab', 'Tab');
+  addButton('liveKeyBar', 'Ctrl', () => toggleMod('ControlLeft'), { mod: 'ControlLeft' });
+  addButton('liveKeyBar', 'Alt', () => toggleMod('AltLeft'), { mod: 'AltLeft' });
+  addButton('liveKeyBar', 'Shift', () => toggleMod('ShiftLeft'), { mod: 'ShiftLeft' });
+  key('한/영', 'Lang1'); key('⌫', 'Backspace', '지우기'); key('⏎', 'Enter', 'Enter');
+  key('←', 'ArrowLeft', '왼쪽'); key('↑', 'ArrowUp', '위'); key('↓', 'ArrowDown', '아래'); key('→', 'ArrowRight', '오른쪽');
+  key('Del', 'Delete'); key('Home', 'Home'); key('End', 'End'); key('⊞', 'MetaLeft', 'Windows 키');
+  chord('복사', ['ControlLeft', 'KeyC']); chord('붙여넣기', ['ControlLeft', 'KeyV']); chord('되돌리기', ['ControlLeft', 'KeyZ']);
+  chord('창 전환', ['AltLeft', 'Tab']); chord('탭 닫기', ['ControlLeft', 'KeyW']); chord('바탕화면', ['MetaLeft', 'KeyD']); chord('작업 관리자', ['ControlLeft', 'ShiftLeft', 'Escape']);
+
+  addButton('liveMainBar', '⌨️', () => {
+    if (document.activeElement === keysBox) { keysBox.blur(); return; }
+    resetKeys();
+    keysBox.focus({ preventScroll: true });
+    $('liveKeyBar').hidden = false;
+    $('liveMore').setAttribute('aria-pressed', 'true');
+  }, { id: 'liveType', native: true, label: '키보드' }).setAttribute('aria-pressed', 'false');
+  addButton('liveMainBar', '특수 키', () => {
+    const bar = $('liveKeyBar');
+    bar.hidden = !bar.hidden;
+    $('liveMore').setAttribute('aria-pressed', String(!bar.hidden));
+    layout();
+  }, { id: 'liveMore' }).setAttribute('aria-pressed', 'false');
+  addButton('liveMainBar', '', () => {
+    pad = !pad;
+    try { localStorage.setItem('live_pad', pad ? '1' : '0'); } catch (_) {}
+    showPad();
+    help();
+  }, { id: 'livePad' });
+  addButton('liveMainBar', '모니터 1', () => { screen = (screen + 1) % screens; startView = true; send(['s', screen]); }, { id: 'liveScreen' });
+  addButton('liveMainBar', '전체화면', fullscreen, { id: 'liveFull', native: true });
+  addButton('liveMainBar', '나가기', close, { cls: 'exit', id: 'liveExit' });
+  $('liveTypeDone').onclick = () => keysBox.blur();
+  $('liveType').hidden = !coarse && !navigator.maxTouchPoints;
+  $('livePad').hidden = !coarse && !navigator.maxTouchPoints;
+  $('liveFull').hidden = coarse || !root.requestFullscreen;
+
+  function showPad() { $('livePad').textContent = pad ? '패드' : '누르기'; layout(); }
+  function help() {
+    if (coarse) notice(pad ? '밀면 커서가 움직이고, 톡 치면 클릭합니다. 두 손가락: 스크롤·확대. 길게 누르기: 우클릭, 길게 누른 뒤 끌기: 드래그'
+      : '누르면 클릭, 밀면 화면 이동, 두 손가락: 스크롤·확대. 길게 누르기: 우클릭, 길게 누른 뒤 끌기: 드래그', 4500);
+  }
+
+  // 전체화면에서는 크롬·엣지가 Alt+Tab, Windows 키, Ctrl+W까지 넘겨준다
+  async function fullscreen() {
+    if (document.fullscreenElement) { document.exitFullscreen(); return; }
+    try {
+      await root.requestFullscreen();
+      if (navigator.keyboard && navigator.keyboard.lock) { await navigator.keyboard.lock(); notice('모든 단축키가 PC로 갑니다. Esc를 길게 누르면 전체화면이 끝납니다.', 4000); }
+    } catch (_) {}
+    stage.focus({ preventScroll: true });
+  }
+
+  function open() {
+    if (opened) return;
+    opened = true;
+    window.liveControlOpen = true; // 기존 사진 방식 새로고침을 쉬게 한다
+    screen = window.captureMode === 'mon2' ? 1 : 0;
+    root.hidden = false;
+    document.documentElement.style.overflow = 'hidden';
+    retry = 0;
+    showBarred('');
+    startView = true;
+    lastTap = focus = null;
+    resetKeys();
+    showPad();
+    resize();
+    stage.focus({ preventScroll: true });
+    connect();
+    setTimeout(() => { if (opened) help(); }, 1800);
+  }
+  function close() {
+    if (!opened) return;
+    flush();
+    opened = false;
+    disconnect();
+    window.liveControlOpen = false;
+    keysBox.blur();
+    if (document.fullscreenElement) document.exitFullscreen();
+    root.hidden = true;
+    document.documentElement.style.overflow = '';
+    if (window.refreshScreen) refreshScreen();
+  }
+  // 화면을 안 보는 동안에는 PC가 화면을 잡지 않게 끊고, 돌아오면 다시 잇는다
+  document.addEventListener('visibilitychange', () => {
+    if (!opened) return;
+    if (document.hidden) disconnect(); else { retry = 0; connect(); }
+  });
+  window.openLiveControl = open;
+})();

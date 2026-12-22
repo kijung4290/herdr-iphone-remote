@@ -2,7 +2,7 @@
 
 // 'PC에서 보냄' 목록. 탐색기 우클릭 메뉴(send-to-devices.vbs)와 VS Code 메뉴가 쪽지 파일(<id>.txt, 내용은 경로 하나)을
 // 남기고 서버는 읽기만 한다. 작업 폴더 밖의 파일도 담을 수 있어서, 담는 기능은 일부러 HTTP로 열지 않는다.
-// 예외는 다른 기기가 방금 올린 받은파일 폴더 안의 항목뿐이다(file-transfer.js의 share).
+// 예외는 다른 기기가 올려서 받은 기록이 있는 항목뿐이다(file-transfer.js의 share).
 const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
@@ -19,7 +19,7 @@ function decode(buf) {
 }
 
 class Outbox {
-  constructor(dir) { this.dir = dir; }
+  constructor(dir, keepMs = KEEP_MS) { this.dir = dir; this.keepMs = keepMs; }
 
   file(id) { return path.join(this.dir, id + '.txt'); }
 
@@ -34,7 +34,7 @@ class Outbox {
       try {
         const st = await fsp.stat(this.file(id));
         const target = decode(await fsp.readFile(this.file(id)));
-        if (Date.now() - st.mtimeMs > KEEP_MS || !path.isAbsolute(target)) { await this.remove([id]); continue; }
+        if (Date.now() - st.mtimeMs > this.keepMs || !path.isAbsolute(target)) { await this.remove([id]); continue; }
         notes.push({ id, target, added: st.mtimeMs });
       } catch (_) {}
     }
@@ -57,12 +57,15 @@ class Outbox {
 
   async add(targets) {
     await fsp.mkdir(this.dir, { recursive: true });
+    const ids = [];
     for (const target of targets) {
       const id = 'v' + randomUUID();
       const tmp = path.join(this.dir, id + '.tmp');
       await fsp.writeFile(tmp, target, 'utf8');
       await fsp.rename(tmp, this.file(id)); // 다 쓴 쪽지만 보이게 한다
+      ids.push(id);
     }
+    return ids;
   }
 
   async remove(ids) {
