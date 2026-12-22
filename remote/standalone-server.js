@@ -12,6 +12,8 @@ const extensionDir = fs.existsSync(sourceExtensionDir) ? sourceExtensionDir : pa
 
 const { isAllowedRequest, setSecurityHeaders } = require(path.join(extensionDir, 'remote-guard.js'));
 const { createFileTransfer } = require(path.join(extensionDir, 'file-transfer.js'));
+const { Outbox, showToast } = require(path.join(extensionDir, 'outbox.js'));
+const outbox = new Outbox(path.join(process.env.LOCALAPPDATA || '', 'vscode-remote', 'outbox'));
 
 // 글은 명령줄에 싣지 않고 표준 입출력(UTF-8)으로만 주고받는다
 function runClipboard(script, input) {
@@ -28,6 +30,8 @@ function runClipboard(script, input) {
 }
 
 const handleFileTransfer = createFileTransfer({
+  outbox,
+  onReceived: (count, folder) => showToast(`파일 ${count}개를 받았습니다`, '누르면 받은파일 폴더가 열립니다.', folder),
   getRoots() {
     try {
       const roots = JSON.parse(fs.readFileSync(path.join(process.env.LOCALAPPDATA || '', 'vscode-remote', 'transfer-roots.json'), 'utf8'));
@@ -76,14 +80,15 @@ self.addEventListener('push', (e) => {
     tag: d.tag || undefined,
     icon: '/icon-180.png',
     badge: '/icon-180.png',
-    data: { url: '/' }
+    data: { url: d.url === '/#send' ? d.url : '/' }
   }));
 });
 self.addEventListener('notificationclick', (e) => {
   e.notification.close();
+  const url = (e.notification.data && e.notification.data.url) || '/';
   e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((wins) => {
-    for (const w of wins) { if ('focus' in w) return w.focus(); }
-    return self.clients.openWindow('/');
+    for (const w of wins) { if ('focus' in w) { w.postMessage({ open: url }); return w.focus(); } }
+    return self.clients.openWindow(url);
   }));
 });
 `;
@@ -128,7 +133,7 @@ const server = http.createServer(async (req, res) => {
 
   if (req.method === 'GET' && req.url === '/api/state') {
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-    res.end(JSON.stringify({ terminals: [], agents: [], sessions: [], workspaceAvailable: false, host: os.hostname() }));
+    res.end(JSON.stringify({ terminals: [], agents: [], sessions: [], workspaceAvailable: false, host: os.hostname(), outbox: (await outbox.ids()).length }));
     return;
   }
 
@@ -187,6 +192,13 @@ const server = http.createServer(async (req, res) => {
         const out = await runPcControl(['-Cmd', 'click', '-Mode', mode, '-RelX', data.relX.toFixed(4),
           '-RelY', data.relY.toFixed(4), '-ClickType', clickType]);
         result = { clicked: !!out?.startsWith('CLICKED:'), blockedBy: out?.match(/^BLOCKED:(.*)$/)?.[1] || null };
+      } else if (data.action === 'sendItem') {
+        if (!['mon1', 'mon2'].includes(data.mode) || ![data.relX, data.relY].every(value => Number.isFinite(value) && value >= 0 && value <= 1)) {
+          throw new Error('모니터 화면에서 파일을 눌러 주세요.');
+        }
+        const out = await runPcControl(['-Cmd', 'senditem', '-Mode', data.mode, '-RelX', data.relX.toFixed(4), '-RelY', data.relY.toFixed(4)]);
+        const sent = !!out?.startsWith('SENT:');
+        result = { sent, reason: sent ? null : (out || 'ERROR').split(':')[0], blockedBy: out?.match(/^BLOCKED:(.*)$/)?.[1] || null };
       } else if (data.action === 'mouseDrag' && data.copy === false) {
         const mode = data.mode || 'mon1';
         const coordinates = [data.relX1, data.relY1, data.relX2, data.relY2];
@@ -255,6 +267,8 @@ function getHtml() {
 server.requestTimeout = 60 * 60 * 1000;
 server.on('error', () => process.exit(0));
 server.once('listening', () => {
+  const watching = outbox.watch(count => showToast(`${count}개를 옮기기에 담았습니다`, '받을 기기의 옮기기 탭에서 받으세요.'));
+  server.once('close', () => watching.close());
   try {
     fs.writeFileSync(HANDOFF_FILE, 'standalone', 'utf8');
     // VS Code가 같은 포트를 열려 하면 이 PC의 파일을 통해 서버를 넘겨준다.

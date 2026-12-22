@@ -9,7 +9,7 @@
 - **VS Code 터미널 입력**: 열린 터미널 선택, 자주 쓰는 명령 버튼(`/resume`, `/model` 등), 키패드·빠른 키(Enter·방향키·Ctrl+C·마우스 휠)
 - **AI 작업실**: 클로드·코덱스·안티그래비티·OpenCode 실행, 작업별 세션·메모, 다른 에이전트로 이어 맡기기, 이전 Claude·Codex 대화 이어서 열기 ([자세히](docs/작업실_기능.md))
 - **열려 있는 터미널 함께 보기**: PC의 VS Code 터미널을 작업실에서 바로 선택. Herdr를 쓰면 Herdr 터미널도 함께 표시
-- **옮기기**: PC 작업 폴더의 파일·폴더(ZIP)와 복사한 글을 아이폰·노트북으로 받고, 기기의 파일을 PC로 보내기 ([자세히](docs/옮기기.md))
+- **옮기기**: PC 탐색기에서 Shift+오른쪽 클릭으로 보내면 아이폰 알림으로 받기, 작업 폴더에서 골라 받기, 복사한 글 주고받기, 기기의 파일을 PC로 보내기 ([자세히](docs/옮기기.md))
 - **작업 완료 알림**: 에이전트가 끝나거나 입력을 기다리면 아이폰 푸시 알림
 - **PC 관리**: 모든 창 최소화, 보안 경고창 닫기, 다시 시작·종료
 - **자동 시작**: 로그인하면 Tailscale 연결을 기다렸다가 알아서 켜짐
@@ -94,13 +94,14 @@ notify = ["node", "C:/Users/<사용자>/AppData/Local/vscode-remote/notify-hook.
 | | `agent-sessions.js` | 이전 대화 목록, 실행 중인 Claude 찾기 |
 | | `herdr-terminals.js` | (Herdr가 있을 때) Herdr 터미널 목록·화면·입력 |
 | | `remote-guard.js` | 요청이 내 PC·Tailscale 주소에서 왔는지 검사 |
-| | `file-transfer.js`, `transfer-ui.js` | 옮기기: 파일·폴더·글 주고받기 |
+| | `file-transfer.js`, `transfer-ui.js`, `outbox.js` | 옮기기: 파일·폴더·글 주고받기, PC에서 보낸 목록 |
 | | `terminal-mirror.js` | 채팅 보기: 터미널 출력을 글자 화면으로 복원 |
 | `remote/` | `auto-start-remote.ps1` | Tailscale 연결 대기 → VS Code 실행 → `tailscale serve --bg 7788` → 주소 저장 |
 | | `standalone-server.js` | VS Code가 꺼져 있을 때 대신 7788을 여는 폴백 서버 |
 | | `pc-control.ps1` | 화면 캡처, 마우스·키 입력 |
 | | `press-no-admin.ps1` | 보안 경고창의 '아니오' 누르기 |
 | | `notify-hook.js` | 에이전트 알림 훅 |
+| | `explorer-menu.ps1`, `send-to-devices.vbs` | 탐색기 우클릭 '아이폰·노트북으로 옮기기' 등록·동작 |
 | `admin/` | `install-admin-remote.ps1` 외 | (선택) 관리자 권한 입력 도우미 설치 |
 
 ## 점검
@@ -121,6 +122,7 @@ Get-Content "$env:LOCALAPPDATA\vscode-remote\auto-start.log" -Tail 30
 | 공개 해제 | `tailscale serve reset` |
 
 ## 제거
+0. `powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\vscode-remote\explorer-menu.ps1" -Remove` (탐색기 우클릭 메뉴 지우기)
 1. `%USERPROFILE%\.vscode\extensions\custom.ai-terminal-studio-1.0.0` 폴더 삭제 (`argv.json`의 `enable-proposed-api` 줄도 지워도 됩니다)
 2. 시작프로그램의 `VSCodeRemoteAutoStart.vbs` 삭제
 3. `tailscale serve reset`

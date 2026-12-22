@@ -46,6 +46,46 @@ public class WinMouse {
 "@
 Add-Type -TypeDefinition $winApi -ErrorAction SilentlyContinue
 
+$menuApi = @"
+using System;
+using System.Text;
+using System.Runtime.InteropServices;
+public class WinMenu {
+    [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string c, string t);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll")] static extern IntPtr SendMessageTimeout(IntPtr h, uint msg, IntPtr w, IntPtr l, uint flags, uint ms, out IntPtr result);
+    [DllImport("user32.dll")] static extern int GetMenuItemCount(IntPtr m);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetMenuString(IntPtr m, uint i, StringBuilder s, int max, uint flags);
+    [DllImport("user32.dll")] static extern bool GetMenuItemRect(IntPtr h, IntPtr m, uint i, out RECT r);
+    [DllImport("user32.dll")] static extern uint GetMenuState(IntPtr m, uint i, uint flags);
+    // Handle of the classic popup menu on screen (zero when there is none)
+    public static IntPtr Popup() {
+        IntPtr h = IntPtr.Zero;
+        while ((h = FindWindowEx(IntPtr.Zero, h, "#32768", null)) != IntPtr.Zero) {
+            IntPtr m;
+            if (IsWindowVisible(h) && SendMessageTimeout(h, 0x01E1, IntPtr.Zero, IntPtr.Zero, 2, 500, out m) != IntPtr.Zero && m != IntPtr.Zero) return m;
+        }
+        return IntPtr.Zero;
+    }
+    public static int IndexOf(IntPtr m, string label) {
+        int n = GetMenuItemCount(m);
+        for (int i = 0; i < n; i++) {
+            StringBuilder s = new StringBuilder(260);
+            GetMenuString(m, (uint)i, s, 260, 0x400);
+            if (s.ToString().Replace("&", "") == label) return i;
+        }
+        return -1;
+    }
+    public static int[] Center(IntPtr m, int i) {
+        RECT r;
+        return GetMenuItemRect(IntPtr.Zero, m, (uint)i, out r) ? new int[] { (r.L + r.R) / 2, (r.T + r.B) / 2 } : null;
+    }
+    public static bool Highlighted(IntPtr m, int i) { uint s = GetMenuState(m, (uint)i, 0x400); return s != 0xFFFFFFFF && (s & 0x80) != 0; }
+}
+"@
+Add-Type -TypeDefinition $menuApi -ErrorAction SilentlyContinue
+
 function Get-TargetBox([string]$m) {
     # Re-read screens every call: a long-lived worker must notice monitor changes
     # Sort screens by X coordinate so Left is Monitor 1 and Right is Monitor 2
@@ -204,6 +244,47 @@ function Invoke-Click([string]$m, [double]$rx, [double]$ry, [string]$type) {
         [WinMouse]::mouse_event([WinMouse]::MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
     }
     return "CLICKED:$targetX,$targetY"
+}
+
+# 누른 자리에 Shift+우클릭을 하고, 열린 메뉴에서 '아이폰·노트북으로 옮기기'를 고른다.
+# 다른 항목을 잘못 누르지 않도록 그 항목이 실제로 강조된 것을 확인한 뒤에만 클릭한다.
+function Invoke-SendItem([string]$m, [double]$rx, [double]$ry) {
+    $box = Get-TargetBox $m
+    $x = [int]($box.X + ([Math]::Max([double]0.0, [Math]::Min([double]1.0, $rx)) * ($box.W - 1)))
+    $y = [int]($box.Y + ([Math]::Max([double]0.0, [Math]::Min([double]1.0, $ry)) * ($box.H - 1)))
+    if (-not (Move-CursorChecked $x $y)) { return "BLOCKED:$(Get-ForegroundProcName)" }
+    $menu = [IntPtr]::Zero
+    [WinMouse]::keybd_event(0x10, 0, 0, [UIntPtr]::Zero) # VK_SHIFT down
+    try {
+        Start-Sleep -Milliseconds 30
+        [WinMouse]::mouse_event([WinMouse]::MOUSEEVENTF_RIGHTDOWN, 0, 0, 0, 0)
+        Start-Sleep -Milliseconds 30
+        [WinMouse]::mouse_event([WinMouse]::MOUSEEVENTF_RIGHTUP, 0, 0, 0, 0)
+        # 탐색기가 메뉴를 만들 때 Shift 상태를 보므로 메뉴가 뜰 때까지 누르고 있는다
+        for ($i = 0; $i -lt 60 -and $menu -eq [IntPtr]::Zero; $i++) { Start-Sleep -Milliseconds 50; $menu = [WinMenu]::Popup() }
+    } finally {
+        [WinMouse]::keybd_event(0x10, 0, [WinMouse]::KEYEVENTF_KEYUP, [UIntPtr]::Zero) # VK_SHIFT up
+    }
+    if ($menu -eq [IntPtr]::Zero) { return "NOMENU" }
+    Start-Sleep -Milliseconds 80
+    $index = [WinMenu]::IndexOf($menu, "아이폰·노트북으로 옮기기")
+    if ($index -lt 0) {
+        # 파일이 아닌 곳을 누른 것이므로 열린 메뉴를 닫는다
+        [WinMouse]::keybd_event(0x1B, 0, 0, [UIntPtr]::Zero)
+        [WinMouse]::keybd_event(0x1B, 0, [WinMouse]::KEYEVENTF_KEYUP, [UIntPtr]::Zero)
+        return "NOITEM"
+    }
+    $at = [WinMenu]::Center($menu, $index)
+    if ($null -eq $at -or -not (Move-CursorChecked $at[0] $at[1])) { return "MENUOPEN" }
+    for ($i = 0; $i -lt 10 -and -not [WinMenu]::Highlighted($menu, $index); $i++) {
+        [WinMouse]::mouse_event(0x0001, 1, 0, 0, 0) # 메뉴가 커서를 알아채게 1픽셀 움직인다
+        Start-Sleep -Milliseconds 40
+    }
+    if (-not [WinMenu]::Highlighted($menu, $index)) { return "MENUOPEN" }
+    [WinMouse]::mouse_event([WinMouse]::MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0)
+    Start-Sleep -Milliseconds 30
+    [WinMouse]::mouse_event([WinMouse]::MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
+    return "SENT:$x,$y"
 }
 
 function Invoke-Drag([string]$m, [double]$rx1, [double]$ry1, [string]$endSpec, [bool]$copy) {
@@ -397,6 +478,7 @@ function Invoke-PcCommand([string]$c, [string]$m, [double]$rx, [double]$ry, [str
     switch ($c) {
         "capture" { return Invoke-Capture $m }
         "click" { return Invoke-Click $m $rx $ry $type }
+        "senditem" { return Invoke-SendItem $m $rx $ry }
         "drag" { return Invoke-Drag $m $rx $ry $key $true }
         "dragonly" { return Invoke-Drag $m $rx $ry $key $false }
         "wheel" {

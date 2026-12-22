@@ -76,6 +76,8 @@ if ($argvText.Contains("`"$ExtId`"")) {
 New-Item -ItemType Directory -Force -Path $RemoteDir | Out-Null
 Copy-Item (Join-Path $Here 'remote\*') $RemoteDir -Force
 Write-Host "[2/3] 원격 스크립트 복사: $RemoteDir" -ForegroundColor Green
+# 탐색기 우클릭 메뉴 '아이폰·노트북으로 옮기기' (내 계정에만 등록)
+& (Join-Path $RemoteDir 'explorer-menu.ps1') | Out-Null
 
 # 3. 시작프로그램 등록 (사용자 이름이 한글이어도 깨지지 않게 UTF-16 으로 저장)
 $autoStart = Join-Path $RemoteDir 'auto-start-remote.ps1'

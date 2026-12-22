@@ -1,12 +1,21 @@
-/* 옮기기 탭: 파일·폴더 내려받기, 기기의 파일 올리기, 글 주고받기 */
+/* 옮기기 탭: 이 기기로 받기, 이 기기에서 보내기, 글 주고받기 */
 (function () {
   'use strict';
   const $ = id => document.getElementById(id);
   const SHARE_LIMIT = 100 * 1024 * 1024; // 공유는 파일을 통째로 메모리에 올리므로 작은 것만
+  const SHARE_COUNT = 30;
+  // 종류를 알려 줘야 아이폰 공유 창에 '이미지 저장' 같은 항목이 나온다
+  const TYPES = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp', heic: 'image/heic', mp4: 'video/mp4', mov: 'video/quicktime',
+    mp3: 'audio/mpeg', m4a: 'audio/mp4', wav: 'audio/wav', pdf: 'application/pdf', txt: 'text/plain', md: 'text/plain', csv: 'text/csv', html: 'text/html', zip: 'application/zip' };
+  const touch = window.matchMedia('(pointer: coarse)').matches;
   let root = '';
   let current = '';
+  let items = [];
+  const chosen = new Set(); // 고른 항목의 키(경로, PC에서 보낸 것은 번호)
   let listSeq = 0;
-  let shareFile = null;
+  let shareFiles = null;
+  let outboxCount = 0;
+  let unseen = false; // 아직 열어 보지 않은 'PC에서 보냄' 항목이 있음
 
   function node(tag, cls, text) {
     const n = document.createElement(tag);
@@ -29,108 +38,177 @@
     return data.result;
   }
   function query(path) { return '?root=' + encodeURIComponent(root) + '&path=' + encodeURIComponent(path); }
+  function postJson(path, body) { return api(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) }); }
+  function keyOf(item) { return item.id || (current ? current + '/' + item.name : item.name); }
   function status(text, bad) { const s = $('tfStatus'); s.textContent = text; s.classList.toggle('bad', !!bad); }
+
+  function hidePick() { $('tfPick').hidden = true; shareFiles = null; }
 
   async function open(path) {
     const seq = ++listSeq;
-    $('tfPick').hidden = true;
-    shareFile = null;
+    hidePick();
     try {
       const data = await api('list' + query(path));
       if (seq !== listSeq) return; // 늦게 온 이전 폴더 응답은 버린다
       root = data.root;
       current = data.path;
+      items = data.items;
+      if (root === 'outbox') unseen = false;
+      chosen.clear();
+      // PC에서 보낸 것은 이미 고른 것이므로 전부 선택해 바로 받게 한다
+      if (root === 'outbox') items.forEach(i => { if (!i.blocked) chosen.add(keyOf(i)); });
       render(data);
     } catch (e) { if (seq === listSeq) status(e.message, true); }
   }
 
   function render(data) {
-    const chips = $('tfRoots');
-    chips.replaceChildren(...data.roots.map(r => {
-      const b = node('button', 'chip' + (r.id === root ? ' on' : ''), r.name);
+    $('tfRoots').replaceChildren(...data.roots.map(r => {
+      const b = node('button', 'chip' + (r.id === root ? ' on' : ''), r.name + (r.count ? ' ' + r.count : ''));
       b.type = 'button';
       b.setAttribute('aria-pressed', String(r.id === root));
       b.onclick = () => { root = r.id; open(''); };
       return b;
     }));
     const here = data.roots.find(r => r.id === root);
+    const inOutbox = root === 'outbox';
     $('tfPath').textContent = (here ? here.name : '') + (current ? ' / ' + current.split('/').join(' / ') : '');
+    $('tfTap').hidden = !inOutbox;
+    $('tfUp').hidden = inOutbox;
     $('tfUp').disabled = !current;
+    $('tfFolder').hidden = inOutbox;
+    $('tfClear').hidden = !inOutbox || !items.length;
     const list = $('tfList');
-    list.replaceChildren(...data.items.map(item => {
-      const path = current ? current + '/' + item.name : item.name;
-      const b = node('button', 'row tf-row');
-      b.type = 'button';
-      b.append(node('span', 'tf-icon', item.dir ? '📁' : '📄'), node('span', 'tf-name', item.name), node('span', 'tf-size', item.dir ? '›' : sizeText(item.size)));
-      b.onclick = () => item.dir ? open(path) : pick(path);
-      return b;
+    list.replaceChildren(...items.map(item => {
+      const key = keyOf(item);
+      const row = node('div', 'tf-row');
+      const label = node('label', 'tf-check');
+      const box = node('input');
+      box.type = 'checkbox';
+      box.checked = chosen.has(key);
+      box.disabled = !!item.blocked;
+      box.setAttribute('aria-label', item.name + ' 선택');
+      box.onchange = () => { if (box.checked) chosen.add(key); else chosen.delete(key); updateBar(); };
+      label.append(box);
+      const main = node('button', 'tf-open');
+      main.type = 'button';
+      main.disabled = !!item.blocked;
+      const canEnter = item.dir && !inOutbox;
+      main.append(node('span', 'tf-icon', item.dir ? '📁' : '📄'), node('span', 'tf-name', item.name),
+        node('span', 'tf-size', item.blocked ? '보낼 수 없음 · ' + item.blocked : canEnter ? '›' : item.dir ? '폴더' : sizeText(item.size)));
+      // 폴더 이름은 들어가기, 파일 이름은 선택
+      main.onclick = () => { if (canEnter) open(key); else box.click(); };
+      row.append(label, main);
+      return row;
     }));
-    if (!data.items.length) list.append(node('p', 'tf-empty', '보낼 수 있는 파일이 없습니다.'));
+    if (!items.length) list.append(node('p', 'tf-empty', inOutbox ? '위 버튼을 켜고 모니터 화면의 파일을 누르거나, PC에서 파일을 고르고 Shift+오른쪽 클릭 → 아이폰·노트북으로 옮기기를 누르면 여기에 나옵니다.' : '보낼 수 있는 파일이 없습니다.'));
     const notes = [];
     if (data.truncated) notes.push('항목이 많아 1,000개만 표시합니다.');
     if (data.hidden) notes.push('키 파일·.git 등 ' + data.hidden + '개는 숨겼습니다.');
+    if (inOutbox && items.length) notes.push('하루가 지나면 목록에서 사라집니다. 원본은 PC에 그대로 있습니다.');
     status(notes.join(' '));
+    updateBar();
+  }
+
+  function updateBar() {
+    ++listSeq; // 확인 중이던 이전 선택의 응답은 버린다
+    hidePick();
+    const able = items.filter(i => !i.blocked);
+    const picked = able.filter(i => chosen.has(keyOf(i)));
+    const folders = picked.filter(i => i.dir).length;
+    const bytes = picked.reduce((sum, i) => sum + (i.size || 0), 0);
+    $('tfAll').checked = able.length > 0 && picked.length === able.length;
+    $('tfAll').indeterminate = picked.length > 0 && picked.length < able.length;
+    $('tfAll').disabled = !able.length;
+    $('tfCount').textContent = picked.length
+      ? picked.length + '개 선택' + (picked.length > folders ? ' · ' + sizeText(bytes) : '') + (folders ? ' (폴더 ' + folders + '개' + (picked.length > folders ? ' 별도' : '') + ')' : '')
+      : '전체 선택';
+    $('tfGet').disabled = !picked.length;
   }
 
   // 먼저 이름과 크기를 확인하고 받는다. 오류가 다운로드 화면 대신 여기에 나온다.
-  async function pick(path) {
+  async function prepare(paths, plainFiles) {
     const seq = ++listSeq;
-    shareFile = null;
-    $('tfPick').hidden = true;
+    hidePick();
     status('크기를 확인하고 있습니다…');
     try {
-      const info = await api('check' + query(path));
+      const info = await postJson('prepare', { root, paths });
       if (seq !== listSeq) return;
       status('');
-      const url = '/api/files/download' + query(path);
+      const url = '/api/files/download?bundle=' + encodeURIComponent(info.id);
       $('tfPickName').textContent = info.name;
-      $('tfPickMeta').textContent = (info.dir ? '파일 ' + info.files.toLocaleString() + '개 · 압축 전 ' : '') + sizeText(info.bytes) +
+      $('tfPickMeta').textContent = (info.zip ? '파일 ' + info.files.toLocaleString() + '개 · 압축 전 ' : '') + sizeText(info.bytes) +
         (info.skipped ? ' · 키 파일 등 ' + info.skipped + '개 제외' : '');
       const link = $('tfDownload');
       link.href = url;
       link.download = info.name;
+      link.textContent = info.zip ? 'ZIP으로 내려받기' : '내려받기';
+      // 폴더 없이 파일만 골랐으면 압축하지 않고 낱개로 공유한다 (사진은 바로 사진 앱에 저장할 수 있다)
+      const single = plainFiles && plainFiles.length <= SHARE_COUNT;
+      const sources = single ? plainFiles.map(f => ({ name: f.name, url: '/api/files/download' + query(keyOf(f)) })) : [{ name: info.name, url }];
       const share = $('tfShare');
-      const probe = window.File && new File(['x'], info.name, { type: info.dir ? 'application/zip' : 'application/octet-stream' });
-      share.hidden = !(navigator.canShare && probe && navigator.canShare({ files: [probe] }) && info.bytes <= SHARE_LIMIT);
-      share.textContent = '공유·파일 앱에 저장';
+      share.hidden = !(touch && info.bytes <= SHARE_LIMIT && canShare(sources));
+      share.textContent = shareLabel(sources);
       share.disabled = false;
-      share.onclick = () => shareIt(url, info, seq);
+      share.onclick = () => shareIt(sources, seq);
       $('tfPick').hidden = false;
       $('tfPick').scrollIntoView({ block: 'nearest' });
+      if (!touch) link.click(); // 노트북은 한 번 더 누르지 않고 바로 받는다
     } catch (e) { if (seq === listSeq) status(e.message, true); }
   }
 
+  function toFile(parts, name) { return new File(parts, name, { type: TYPES[name.split('.').pop().toLowerCase()] || 'application/octet-stream' }); }
+  function canShare(sources) {
+    try { return !!navigator.canShare && navigator.canShare({ files: sources.map(s => toFile(['x'], s.name)) }); } catch (_) { return false; }
+  }
+  function shareLabel(sources) { return sources.length > 1 ? sources.length + '개 낱개로 저장·공유' : '저장·공유'; }
+
   // 사파리는 누른 직후에만 공유 창을 허용한다. 받는 사이 시간이 지났으면 한 번 더 누르게 한다.
-  async function shareIt(url, info, seq) {
+  async function shareIt(sources, seq) {
     const share = $('tfShare');
     try {
-      if (!shareFile) {
+      if (!shareFiles) {
         share.disabled = true;
-        share.textContent = '가져오는 중…';
-        const res = await fetch(url);
-        if (!res.ok) throw new Error('파일을 가져오지 못했습니다.');
-        const blob = await res.blob();
-        if (seq !== listSeq) return;
-        shareFile = new File([blob], info.name, { type: info.dir ? 'application/zip' : 'application/octet-stream' });
+        const files = [];
+        for (const s of sources) {
+          share.textContent = '가져오는 중… ' + (sources.length > 1 ? (files.length + 1) + '/' + sources.length : '');
+          const res = await fetch(s.url);
+          if (!res.ok) throw new Error(s.name + ': 가져오지 못했습니다.');
+          const blob = await res.blob();
+          if (seq !== listSeq) return;
+          files.push(toFile([blob], s.name));
+        }
+        shareFiles = files;
       }
       share.disabled = false;
-      share.textContent = '공유 창 열기';
-      await navigator.share({ files: [shareFile] });
+      share.textContent = shareLabel(sources);
+      await navigator.share({ files: shareFiles });
     } catch (e) {
       if (seq !== listSeq) return;
       share.disabled = false;
-      if (e.name === 'NotAllowedError' && shareFile) { share.textContent = '준비됨 · 한 번 더 누르세요'; return; }
-      share.textContent = '공유·파일 앱에 저장';
+      if (e.name === 'NotAllowedError' && shareFiles) { share.textContent = '준비됨 · 한 번 더 누르세요'; return; }
+      share.textContent = shareLabel(sources);
       if (e.name !== 'AbortError') status(e.message, true);
     }
   }
 
-  function uploadOne(file, label) {
+  // ---- 이 기기에서 보내기 ----
+  function setDirection(dir) {
+    $('tfDirection').querySelectorAll('button').forEach(b => {
+      const on = b.dataset.v === dir;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-pressed', String(on));
+    });
+    $('tfIn').hidden = dir !== 'in';
+    $('tfOut').hidden = dir !== 'out';
+  }
+  function sendStatus(text, bad) { const s = $('tfSendStatus'); s.textContent = text; s.classList.toggle('bad', !!bad); }
+
+  function uploadOne(file, dir, onProgress) {
     return new Promise((resolve, reject) => {
       const xhr = new XMLHttpRequest();
-      xhr.open('POST', '/api/files/upload?name=' + encodeURIComponent(file.name));
+      xhr.open('POST', '/api/files/upload?name=' + encodeURIComponent(file.name) + (dir ? '&dir=' + encodeURIComponent(dir) : ''));
       xhr.setRequestHeader('Content-Type', 'application/octet-stream');
-      xhr.upload.onprogress = e => { if (e.lengthComputable) status(label + ' ' + Math.floor(e.loaded / e.total * 100) + '%'); };
+      xhr.upload.onprogress = e => onProgress(e.loaded);
       xhr.onload = () => {
         let data = {};
         try { data = JSON.parse(xhr.responseText); } catch (_) {}
@@ -141,29 +219,142 @@
     });
   }
 
-  $('tfUpload').onclick = () => $('tfFile').click();
-  $('tfFile').onchange = async () => {
-    const files = Array.from($('tfFile').files);
-    $('tfFile').value = '';
-    if (!files.length) return;
-    $('tfUpload').disabled = true;
-    let done = 0;
-    let folder = '';
+  let sending = false;
+  // list: [{ file, dir }] — dir은 폴더째 보낼 때 '맨위폴더/하위' 경로
+  async function sendAll(list) {
+    if (!list.length) { sendStatus('보낼 파일이 없습니다.', true); return; }
+    if (sending) { sendStatus('앞의 전송이 끝난 뒤 다시 보내 주세요.', true); return; }
+    sending = true;
+    $('tfUpload').disabled = $('tfUploadDir').disabled = true;
+    const relay = $('tfRelay').checked;
+    const total = list.reduce((n, i) => n + i.file.size, 0);
+    const bar = $('tfProgress');
+    const tops = new Map(); // 고른 폴더 이름 → PC에 만든 폴더 이름
+    const made = [];
+    let done = 0, sent = 0;
+    bar.value = 0;
+    bar.hidden = false;
+    const show = loaded => {
+      bar.value = total ? Math.min(1, (sent + loaded) / total) : 0;
+      sendStatus('보내는 중 ' + (done + 1) + '/' + list.length + ' · ' + sizeText(Math.min(total, sent + loaded)) + ' / ' + sizeText(total));
+    };
     try {
-      for (const file of files) {
-        folder = (await uploadOne(file, '보내는 중 (' + (done + 1) + '/' + files.length + ')')).folder;
+      for (const { file, dir } of list) {
+        show(0);
+        let target = '';
+        if (dir) {
+          const parts = dir.split('/');
+          if (!tops.has(parts[0])) {
+            const name = (await api('folder?name=' + encodeURIComponent(parts[0]), { method: 'POST' })).name;
+            tops.set(parts[0], name);
+            made.push(name);
+          }
+          target = [tops.get(parts[0])].concat(parts.slice(1)).join('/');
+        }
+        const saved = await uploadOne(file, target, show);
+        if (!dir) made.push(saved.name);
+        sent += file.size;
         done++;
       }
-      if (root === 'received') await open('');
-      status(done + '개를 PC에 저장했습니다: ' + folder);
+      sendStatus(done + '개를 PC의 받은파일 폴더에 저장했습니다.');
     } catch (e) {
-      status((done ? done + '개는 저장했습니다. ' : '') + files[done].name + ': ' + e.message, true);
-    } finally { $('tfUpload').disabled = false; }
+      const at = list[done];
+      sendStatus((done ? done + '개는 저장했습니다. ' : '') + (at ? at.file.name + ': ' : '') + e.message, true);
+    }
+    // 도중에 끊긴 폴더는 온전하지 않으므로 전부 보냈을 때만 다른 기기에 전달한다
+    if (relay && done === list.length) {
+      try {
+        let from = '';
+        try { const reg = await navigator.serviceWorker.getRegistration(); const sub = reg && await reg.pushManager.getSubscription(); from = sub ? sub.endpoint : ''; } catch (_) {}
+        await postJson('share', { names: made.slice(0, 1000), from });
+        sendStatus(done + '개를 PC에 저장하고 다른 기기에도 보냈습니다. 받는 기기의 옮기기 탭에서 받으세요.');
+      } catch (e) { sendStatus('PC에는 저장했지만 다른 기기에 전달하지 못했습니다: ' + e.message, true); }
+    }
+    bar.hidden = true;
+    $('tfUpload').disabled = $('tfUploadDir').disabled = false;
+    sending = false;
+    if (root === 'received') open('');
+  }
+
+  // .git·node_modules는 파일 수만 많고 옮길 필요가 없다
+  function wanted(dir) { return !dir.split('/').some(p => p === '.git' || p === 'node_modules'); }
+
+  $('tfDirection').querySelectorAll('button').forEach(b => { b.onclick = () => setDirection(b.dataset.v); });
+  $('tfUpload').onclick = () => $('tfFile').click();
+  $('tfUploadDir').onclick = () => $('tfDir').click();
+  $('tfUploadDir').hidden = touch || !('webkitdirectory' in $('tfDir'));
+  $('tfDropHint').hidden = touch;
+  $('tfFile').onchange = () => {
+    const files = Array.from($('tfFile').files);
+    $('tfFile').value = '';
+    if (files.length) sendAll(files.map(file => ({ file, dir: '' })));
   };
+  $('tfDir').onchange = () => {
+    const files = Array.from($('tfDir').files);
+    $('tfDir').value = '';
+    sendAll(files.map(file => ({ file, dir: file.webkitRelativePath.split('/').slice(0, -1).join('/') })).filter(i => wanted(i.dir)));
+  };
+
+  // 끌어다 놓은 폴더는 안쪽까지 직접 훑어야 한다
+  async function readEntry(entry, dir, out) {
+    if (entry.isFile) {
+      out.push({ file: await new Promise((ok, no) => entry.file(ok, no)), dir });
+    } else if (entry.isDirectory && wanted(entry.name)) {
+      const reader = entry.createReader();
+      for (;;) { // 한 번에 100개씩만 준다
+        const batch = await new Promise((ok, no) => reader.readEntries(ok, no));
+        if (!batch.length) break;
+        for (const child of batch) await readEntry(child, dir ? dir + '/' + entry.name : entry.name, out);
+      }
+    }
+  }
+  const hasFiles = e => e.dataTransfer && Array.from(e.dataTransfer.types).includes('Files');
+  function showSend() { setMenuTab('send'); setDirection('out'); }
+  document.addEventListener('dragover', e => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    if (!document.body.classList.contains('tf-dropping')) { document.body.classList.add('tf-dropping'); showSend(); }
+  });
+  document.addEventListener('dragleave', e => { if (!e.relatedTarget) document.body.classList.remove('tf-dropping'); });
+  document.addEventListener('drop', async e => {
+    document.body.classList.remove('tf-dropping');
+    if (!hasFiles(e)) return;
+    e.preventDefault(); // 안 막으면 브라우저가 파일을 열면서 원격 화면이 사라진다
+    showSend();
+    const entries = Array.from(e.dataTransfer.items).map(i => i.webkitGetAsEntry && i.webkitGetAsEntry()).filter(Boolean);
+    const files = Array.from(e.dataTransfer.files);
+    const out = [];
+    try {
+      if (entries.length) for (const entry of entries) await readEntry(entry, '', out);
+      else files.forEach(file => out.push({ file, dir: '' }));
+    } catch (_) { sendStatus('끌어다 놓은 항목을 읽지 못했습니다. 버튼으로 골라 주세요.', true); return; }
+    sendAll(out);
+  });
+  // 보내기 화면을 보고 있을 때만 붙여넣은 파일·캡처를 보낸다
+  document.addEventListener('paste', e => {
+    const files = e.clipboardData ? Array.from(e.clipboardData.files) : [];
+    if (!files.length || $('tfOut').hidden || !$('pane-send').classList.contains('on')) return;
+    e.preventDefault();
+    sendAll(files.map(file => ({ file, dir: '' })));
+  });
 
   $('tfUp').onclick = () => open(current.split('/').slice(0, -1).join('/'));
   $('tfReload').onclick = () => open(current);
-  $('tfFolder').onclick = () => pick(current);
+  $('tfFolder').onclick = () => prepare([current]);
+  $('tfGet').onclick = () => {
+    const picked = items.filter(i => chosen.has(keyOf(i)));
+    prepare(picked.map(keyOf), picked.some(i => i.dir) ? null : picked);
+  };
+  $('tfAll').onchange = () => {
+    const on = $('tfAll').checked;
+    chosen.clear();
+    if (on) items.forEach(i => { if (!i.blocked) chosen.add(keyOf(i)); });
+    $('tfList').querySelectorAll('input').forEach(box => { if (!box.disabled) box.checked = on; });
+    updateBar();
+  };
+  $('tfClear').onclick = async () => {
+    try { await postJson('outbox/clear'); outboxCount = 0; showCount(); await open(''); } catch (e) { status(e.message, true); }
+  };
 
   function textStatus(text, bad) { const s = $('tfTextStatus'); s.textContent = text; s.classList.toggle('bad', !!bad); }
   $('tfTextGet').onclick = async () => {
@@ -193,6 +384,33 @@
     } catch (e) { textStatus(e.message, true); }
   };
 
-  // 탭을 처음 열 때만 목록을 읽는다
-  window.openTransferTab = () => { if (!$('tfPath').textContent) open(''); };
+  function showCount() { $('tfBadge').hidden = !outboxCount; $('tfBadge').textContent = outboxCount; }
+  // 상태를 3초마다 읽을 때 함께 온다. 보고 있던 목록에 새 항목이 오면 다시 읽는다.
+  window.setOutboxCount = n => {
+    n = Number(n) || 0;
+    if (n === outboxCount) return;
+    const more = n > outboxCount;
+    outboxCount = n;
+    showCount();
+    unseen = more;
+    if (more && root === 'outbox' && $('pane-send').classList.contains('on')) open('');
+  };
+
+  // 탭을 처음 열거나 새로 온 것이 있을 때만 목록을 읽는다
+  window.openTransferTab = () => {
+    if (unseen) { setDirection('in'); root = 'outbox'; open(''); } else if (!$('tfPath').textContent) open('');
+  };
+  function openOutbox() {
+    setDirection('in');
+    root = 'outbox';
+    unseen = false;
+    current = '';
+    $('tfPath').textContent = 'PC에서 보냄'; // 탭을 여는 쪽에서 한 번 더 읽지 않게 한다
+    setMenuTab('send');
+    open('');
+    scrollToRemoteTools($('mainMenuTabs'));
+  }
+  // 푸시 알림을 누르면 바로 받을 목록을 연다
+  if (navigator.serviceWorker) navigator.serviceWorker.addEventListener('message', e => { if (e.data && e.data.open === '/#send') openOutbox(); });
+  if (location.hash === '#send') { history.replaceState(null, '', '/'); openOutbox(); }
 })();

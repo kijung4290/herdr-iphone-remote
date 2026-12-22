@@ -11,15 +11,35 @@ const { TerminalMirror } = require('./terminal-mirror');
 const { HerdrTerminals } = require('./herdr-terminals');
 const { isAllowedRequest, setSecurityHeaders } = require('./remote-guard');
 const { createFileTransfer } = require('./file-transfer');
+const { Outbox, showToast } = require('./outbox');
 const workspace = new AgentWorkspace(vscode, path.join(process.env.LOCALAPPDATA || __dirname, 'vscode-remote', 'agent-workspace.json'));
 const terminalMirror = new TerminalMirror(vscode, (msg) => logAction(msg));
 const herdr = new HerdrTerminals();
 const workspaceRoots = () => (vscode.workspace.workspaceFolders || []).map(f => f.uri.fsPath);
+const outbox = new Outbox(path.join(process.env.LOCALAPPDATA || '', 'vscode-remote', 'outbox'));
+let outboxWatch = null;
+let relayed = null; // 다른 기기가 올려 전달한 직후인지, 보낸 기기는 어디인지
 const handleFileTransfer = createFileTransfer({
+  outbox,
+  onReceived: (count, folder) => showToast(`파일 ${count}개를 받았습니다`, '누르면 받은파일 폴더가 열립니다.', folder),
+  onShare: from => { relayed = { from, until: Date.now() + 10000 }; },
   getRoots: workspaceRoots,
   readClipboard: () => vscode.env.clipboard.readText(),
   writeClipboard: text => vscode.env.clipboard.writeText(text)
 });
+
+// PC에서 우클릭으로 담으면 PC에는 확인 알림을, 아이폰에는 누르면 바로 받을 수 있는 푸시를 보낸다.
+// 파일 이름은 잠금 화면에 보일 수 있어 개수만 알린다.
+let outboxQuietUntil = 0; // 폰 화면에서 직접 담았을 때는 이미 결과를 보여 주므로 알림을 또 보내지 않는다
+async function announceOutbox(count) {
+  if (Date.now() < outboxQuietUntil) return;
+  const relay = relayed && Date.now() < relayed.until ? relayed : null;
+  relayed = null;
+  let sent = 0;
+  try { sent = (await sendPushToAll({ title: relay ? '다른 기기에서 파일을 보냈습니다' : 'PC에서 파일을 보냈습니다', body: `${count}개 · 눌러서 받기`, tag: 'outbox', url: '/#send' }, relay && relay.from)).sent; } catch (e) { logAction(`outbox push: ${e.message}`); }
+  if (relay) return; // PC에는 '파일을 받았습니다' 알림이 따로 뜬다
+  await showToast(`${count}개를 옮기기에 담았습니다`, sent ? '받을 기기의 알림을 누르거나 옮기기 탭에서 받으세요.' : '받을 기기의 옮기기 탭에서 받으세요.');
+}
 
 // VS Code가 꺼진 뒤에도 폴백 서버가 마지막 작업 폴더를 보여 줄 수 있게 남긴다
 function saveTransferRoots() {
@@ -458,7 +478,8 @@ function savePushStore(st) {
 }
 
 // 구독한 모든 아이폰에 알림을 보낸다. 만료된 구독(404/410)은 지운다.
-async function sendPushToAll(payload) {
+// except: 이 알림을 일으킨 기기(구독 주소)에는 보내지 않는다
+async function sendPushToAll(payload, except) {
   if (!webpush) return { sent: 0, error: 'web-push 모듈 없음' };
   const st = loadPushStore();
   readRemoteState();
@@ -467,6 +488,7 @@ async function sendPushToAll(payload) {
   const alive = [];
   let sent = 0;
   for (const sub of st.subs) {
+    if (except && sub.endpoint === except) { alive.push(sub); continue; }
     try {
       await webpush.sendNotification(sub, body, { TTL: 3600, urgency: 'high' });
       alive.push(sub);
@@ -531,14 +553,15 @@ self.addEventListener('push', (e) => {
     tag: d.tag || undefined,
     icon: '/icon-180.png',
     badge: '/icon-180.png',
-    data: { url: '/' }
+    data: { url: d.url === '/#send' ? d.url : '/' }
   }));
 });
 self.addEventListener('notificationclick', (e) => {
   e.notification.close();
+  const url = (e.notification.data && e.notification.data.url) || '/';
   e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((wins) => {
-    for (const w of wins) { if ('focus' in w) return w.focus(); }
-    return self.clients.openWindow('/');
+    for (const w of wins) { if ('focus' in w) { w.postMessage({ open: url }); return w.focus(); } }
+    return self.clients.openWindow(url);
   }));
 });
 `;
@@ -666,7 +689,7 @@ function startMobileRemoteServer(port = REMOTE_PORT, onPrimaryReady) {
       const state = workspace.state();
       state.terminals = state.terminals.concat(herdrItems);
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-      res.end(JSON.stringify({ ...state, host: os.hostname(), isTerminalMaximized, workspaceAvailable: true }));
+      res.end(JSON.stringify({ ...state, host: os.hostname(), isTerminalMaximized, workspaceAvailable: true, outbox: (await outbox.ids()).length }));
       return;
     }
 
@@ -790,6 +813,18 @@ function startMobileRemoteServer(port = REMOTE_PORT, onPrimaryReady) {
             const blocked = out && out.match(/^BLOCKED:(.*)$/);
             result = { clicked: !!(out && out.startsWith('CLICKED:')), blockedBy: blocked ? blocked[1] : null };
             logAction(`click ${clickType} ${mode} ${relX.toFixed(3)},${relY.toFixed(3)} -> ${out} (${Date.now() - t0}ms)`);
+          } else if (data.action === 'sendItem') {
+            // 화면에서 누른 파일을 Shift+우클릭 메뉴로 'PC에서 보냄'에 담는다
+            const coordinates = [data.relX, data.relY];
+            if (!['mon1', 'mon2'].includes(data.mode) || !coordinates.every(value => Number.isFinite(value) && value >= 0 && value <= 1)) {
+              throw new Error('모니터 화면에서 파일을 눌러 주세요.');
+            }
+            outboxQuietUntil = Date.now() + 10000;
+            const out = await pcCommand({ cmd: 'senditem', mode: data.mode, relX: data.relX, relY: data.relY });
+            const sent = !!out?.startsWith('SENT:');
+            outboxQuietUntil = sent ? Date.now() + 5000 : 0;
+            result = { sent, reason: sent ? null : (out || 'ERROR').split(':')[0], blockedBy: out?.match(/^BLOCKED:(.*)$/)?.[1] || null };
+            logAction(`sendItem ${data.mode} ${data.relX.toFixed(3)},${data.relY.toFixed(3)} -> ${out}`);
           } else if (data.action === 'mouseDrag') {
             const mode = data.mode || 'mon1';
             const coordinates = [data.relX1, data.relY1, data.relX2, data.relY2];
@@ -891,7 +926,10 @@ function startMobileRemoteServer(port = REMOTE_PORT, onPrimaryReady) {
   });
   server.once('listening', () => {
     remoteServer = server;
-    if (port === REMOTE_PORT) saveTransferRoots();
+    if (port === REMOTE_PORT) {
+      saveTransferRoots();
+      outboxWatch = outbox.watch(announceOutbox);
+    }
     // 첫 탭부터 바로 반응하도록 일꾼을 미리 띄워 둔다
     getPcWorker('capture');
     getPcWorker('input');
@@ -950,6 +988,17 @@ function reloadForStaleManifest() {
     logAction('terminal mirror: reloading window to refresh extension manifest');
     setTimeout(() => vscode.commands.executeCommand('workbench.action.reloadWindow'), 3000);
   } catch (e) { logAction(`terminal mirror reload: ${e.message}`); }
+}
+
+// VS Code는 확장 메뉴 정의(package.json)를 창을 새로고침할 때만 다시 읽는다. 터미널 작업이 있을 수 있으니 묻고 한다.
+function offerReloadForNewMenu(context) {
+  try {
+    const ids = pkg => pkg.contributes.commands.map(c => c.command);
+    const loaded = ids(context.extension.packageJSON);
+    if (ids(JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'), 'utf8'))).every(id => loaded.includes(id))) return;
+    vscode.window.showInformationMessage('아이폰 원격에 새 메뉴가 추가되었습니다. 창을 새로고침하면 나타납니다.', '새로고침')
+      .then(choice => { if (choice) vscode.commands.executeCommand('workbench.action.reloadWindow'); });
+  } catch (e) {}
 }
 
 function activate(context) {
@@ -1013,6 +1062,16 @@ function activate(context) {
       });
     })
   );
+
+  // VS Code 탐색기 우클릭 (여러 개를 고르면 두 번째 인자로 전부 온다)
+  context.subscriptions.push(
+    vscode.commands.registerCommand('aiTerminalStudio.sendToDevices', async (uri, uris) => {
+      const targets = (Array.isArray(uris) && uris.length ? uris : [uri]).filter(u => u && u.scheme === 'file').map(u => u.fsPath);
+      if (!targets.length) { vscode.window.showInformationMessage('탐색기에서 파일이나 폴더를 고른 뒤 오른쪽 클릭해 주세요.'); return; }
+      try { await outbox.add(targets); } catch (e) { vscode.window.showErrorMessage(`옮기기에 담지 못했습니다: ${e.message}`); }
+    })
+  );
+  offerReloadForNewMenu(context);
 
   AGENTS.forEach((agent, idx) => {
     const cmdDisposable = vscode.commands.registerCommand(agent.commandId, () => {
@@ -1222,6 +1281,7 @@ class AiStudioViewProvider {
 function deactivate() {
   if (bootUiTimer) { clearTimeout(bootUiTimer); bootUiTimer = null; }
   try { fs.unwatchFile(__filename); } catch (e) {}
+  if (outboxWatch) { outboxWatch.close(); outboxWatch = null; }
   if (remoteServer) { remoteServer.close(); remoteServer = null; }
   stopPcWorkers();
 }

@@ -7,6 +7,7 @@ const fsp = fs.promises;
 const os = require('os');
 const path = require('path');
 const zlib = require('zlib');
+const { randomUUID } = require('crypto');
 const { pipeline } = require('stream/promises');
 const { Transform } = require('stream');
 
@@ -16,7 +17,9 @@ const MAX_ZIP_FILES = 20000;
 const MAX_SCAN = 100000;
 const MAX_LIST = 1000;
 const MAX_TEXT = 1024 * 1024;
+const BUNDLE_MS = 30 * 60 * 1000;
 const RECEIVED_ID = 'received';
+const OUTBOX_ID = 'outbox';
 
 // 목록·다운로드·ZIP 어디에도 나가지 않는 이름
 const SKIP_DIRS = new Set(['.git', 'node_modules', '.ssh', '.aws', '.gnupg', '.azure', '.kube']);
@@ -158,28 +161,41 @@ async function* zipStream(entries, skipped) {
 }
 
 // ZIP에 넣을 항목을 미리 훑는다. 바로가기 링크(정션 포함)는 폴더 밖으로 이어질 수 있어 따라가지 않는다.
-async function scanFolder(dir, baseName) {
-  const entries = [], skipped = [];
+async function scanItems(items) {
+  const entries = [], skipped = [], stack = [];
   let bytes = 0, files = 0, seen = 0;
-  const stack = [{ dir, name: baseName }];
+  const addFile = (file, name, st) => {
+    bytes += st.size; files++;
+    if (files > MAX_ZIP_FILES) throw new TransferError(`파일이 ${MAX_ZIP_FILES.toLocaleString('ko-KR')}개를 넘습니다. 더 적게 골라 주세요.`, 413);
+    if (bytes > MAX_ZIP_BYTES) throw new TransferError('고른 항목이 2GB를 넘습니다. 더 적게 고르거나 파일을 하나씩 받아 주세요.', 413);
+    entries.push({ file, name, size: st.size, mtime: st.mtime });
+  };
+  // 서로 다른 폴더에서 담은 같은 이름의 파일이 ZIP 안에서 겹치지 않게 번호를 붙인다
+  const used = new Set();
+  for (const item of items) {
+    const ext = item.stat.isDirectory() ? '' : path.extname(item.name);
+    const stem = item.name.slice(0, item.name.length - ext.length);
+    let name = item.name;
+    for (let i = 2; used.has(name.toLowerCase()); i++) name = `${stem} (${i})${ext}`;
+    used.add(name.toLowerCase());
+    if (item.stat.isDirectory()) stack.push({ dir: item.real, name });
+    else addFile(item.real, name, item.stat);
+  }
   while (stack.length) {
     const cur = stack.pop();
-    let items;
-    try { items = await fsp.readdir(cur.dir, { withFileTypes: true }); } catch (_) { skipped.push(cur.name + '/ (열 수 없음)'); continue; }
-    if (!items.length) entries.push({ dir: true, name: cur.name, mtime: new Date() });
-    for (const item of items) {
+    let children;
+    try { children = await fsp.readdir(cur.dir, { withFileTypes: true }); } catch (_) { skipped.push(cur.name + '/ (열 수 없음)'); continue; }
+    if (!children.length) entries.push({ dir: true, name: cur.name, mtime: new Date() });
+    for (const child of children) {
       if (++seen > MAX_SCAN) throw new TransferError('항목이 너무 많습니다. 더 안쪽 폴더를 골라 주세요.', 413);
-      const name = `${cur.name}/${item.name}`;
-      const full = path.join(cur.dir, item.name);
-      if (isBlockedName(item.name)) { skipped.push(name); continue; }
-      if (item.isDirectory()) { stack.push({ dir: full, name }); continue; }
-      if (!item.isFile()) { skipped.push(name + ' (바로가기 링크)'); continue; }
+      const name = `${cur.name}/${child.name}`;
+      const full = path.join(cur.dir, child.name);
+      if (isBlockedName(child.name)) { skipped.push(name); continue; }
+      if (child.isDirectory()) { stack.push({ dir: full, name }); continue; }
+      if (!child.isFile()) { skipped.push(name + ' (바로가기 링크)'); continue; }
       let st;
       try { st = await fsp.lstat(full); } catch (_) { skipped.push(name + ' (열 수 없음)'); continue; }
-      bytes += st.size; files++;
-      if (files > MAX_ZIP_FILES) throw new TransferError(`파일이 ${MAX_ZIP_FILES.toLocaleString('ko-KR')}개를 넘습니다. 더 안쪽 폴더를 골라 주세요.`, 413);
-      if (bytes > MAX_ZIP_BYTES) throw new TransferError('폴더가 2GB를 넘습니다. 더 안쪽 폴더를 고르거나 파일을 하나씩 받아 주세요.', 413);
-      entries.push({ file: full, name, size: st.size, mtime: st.mtime });
+      addFile(full, name, st);
     }
   }
   return { entries, skipped, files, bytes };
@@ -196,103 +212,210 @@ async function readText(req, limit) {
   return Buffer.concat(chunks).toString('utf8');
 }
 
-function createFileTransfer({ getRoots, readClipboard, writeClipboard, receivedDir = path.join(os.homedir(), 'Downloads', '받은파일') }) {
+async function readJson(req) {
+  const text = await readText(req, MAX_TEXT);
+  try { return JSON.parse(text) || {}; } catch (_) { throw new TransferError('요청을 읽을 수 없습니다.'); }
+}
+
+function createFileTransfer({ getRoots, readClipboard, writeClipboard, outbox, onReceived, onShare, receivedDir = path.join(os.homedir(), 'Downloads', '받은파일') }) {
+  const bundles = new Map(); // 받기 번호 → 고른 항목. 긴 한글 목록을 주소에 싣지 않으려고 쓴다.
+
   function roots() {
     const list = (getRoots() || []).map((dir, i) => ({ id: String(i), name: path.basename(dir) || dir, dir }));
     return list.concat({ id: RECEIVED_ID, name: '받은파일', dir: receivedDir });
   }
 
-  async function locate(url) {
-    const id = url.searchParams.get('root') || '0';
+  async function locate(id, rel) {
     const root = roots().find(r => r.id === id);
     if (!root) throw new TransferError('PC의 VS Code에서 연 폴더가 없습니다.', 404);
     if (id === RECEIVED_ID) await fsp.mkdir(receivedDir, { recursive: true });
-    const target = await resolveInside(root.dir, url.searchParams.get('path'));
-    return { root, ...target, stat: await fsp.stat(target.real) };
+    const target = await resolveInside(root.dir, rel);
+    return { ...target, name: path.basename(target.real) || safeFileName(root.name), stat: await fsp.stat(target.real) };
+  }
+
+  // PC에서 직접 고른 항목은 작업 폴더 밖이어도 되지만 키 파일은 똑같이 막는다
+  async function locateOutbox(id) {
+    const target = outbox && await outbox.target(id);
+    if (!target) throw new TransferError('목록에서 지워진 항목입니다. 새로고침해 주세요.', 404);
+    let real, stat;
+    try { real = await fsp.realpath(target); stat = await fsp.stat(real); } catch (_) { throw new TransferError(`${path.basename(target)}: PC에서 옮겨졌거나 지워졌습니다.`, 404); }
+    if (real.split(path.sep).some(isBlockedName)) throw new TransferError(`${path.basename(target)}: 비밀번호·키 파일은 보내지 않습니다.`, 403);
+    return { real, stat, name: path.basename(real) || '드라이브' };
+  }
+
+  async function locateItem(root, rel) {
+    const item = root === OUTBOX_ID ? await locateOutbox(rel) : await locate(root, rel);
+    if (!item.stat.isDirectory() && !item.stat.isFile()) throw new TransferError('보낼 수 없는 항목입니다.');
+    return item;
+  }
+
+  async function listOutbox(notes) {
+    return Promise.all(notes.map(async ({ id, target }) => {
+      try {
+        const { name, stat } = await locateOutbox(id);
+        return { id, name, dir: stat.isDirectory(), ...(stat.isDirectory() ? {} : { size: stat.size }) };
+      } catch (e) { return { id, name: path.basename(target), dir: false, blocked: e.status === 403 ? '키 파일' : '없음' }; }
+    }));
   }
 
   async function list(url) {
+    const notes = outbox ? await outbox.list() : [];
     const all = roots();
-    // 열린 작업 폴더가 없으면 받은파일을 보여 준다
-    if (!url.searchParams.get('root')) url.searchParams.set('root', all[0].id);
-    const { root, real, rel, stat } = await locate(url);
+    const tabs = all.map(({ id, name }) => ({ id, name }));
+    if (outbox) tabs.unshift({ id: OUTBOX_ID, name: 'PC에서 보냄', count: notes.length });
+    // 처음 열 때는 PC에서 보낸 것이 있으면 그것부터, 열린 작업 폴더가 없으면 받은파일을 보여 준다
+    const id = url.searchParams.get('root') || (notes.length ? OUTBOX_ID : all[0].id);
+    if (id === OUTBOX_ID) return { roots: tabs, root: id, path: '', items: await listOutbox(notes.slice(0, MAX_LIST)), hidden: 0, truncated: notes.length > MAX_LIST };
+    const { real, rel, stat } = await locate(id, url.searchParams.get('path'));
     if (!stat.isDirectory()) throw new TransferError('폴더가 아닙니다.');
     const dirents = await fsp.readdir(real, { withFileTypes: true });
     const visible = dirents.filter(d => !isBlockedName(d.name) && (d.isDirectory() || d.isFile()));
     visible.sort((a, b) => (b.isDirectory() - a.isDirectory()) || a.name.localeCompare(b.name, 'ko', { numeric: true }));
     const items = await Promise.all(visible.slice(0, MAX_LIST).map(async d => {
       const item = { name: d.name, dir: d.isDirectory() };
-      try { const st = await fsp.lstat(path.join(real, d.name)); item.mtime = st.mtimeMs; if (!item.dir) item.size = st.size; } catch (_) {}
+      try { const st = await fsp.lstat(path.join(real, d.name)); if (!item.dir) item.size = st.size; } catch (_) {}
       return item;
     }));
-    return { roots: all.map(({ id, name }) => ({ id, name })), root: root.id, path: rel, items, hidden: dirents.length - visible.length, truncated: visible.length > MAX_LIST };
+    return { roots: tabs, root: id, path: rel, items, hidden: dirents.length - visible.length, truncated: visible.length > MAX_LIST };
   }
 
-  async function check(url) {
-    const { root, real, stat } = await locate(url);
-    const name = path.basename(real) || safeFileName(root.name);
-    if (!stat.isDirectory()) return { name, dir: false, files: 1, bytes: stat.size, skipped: 0 };
-    const scan = await scanFolder(real, name);
-    return { name: name + '.zip', dir: true, files: scan.files, bytes: scan.bytes, skipped: scan.skipped.length };
+  // 고른 항목을 확인하고 받기 번호를 준다. 항목 하나가 파일이면 그대로, 나머지는 ZIP으로 받는다.
+  async function prepare(req) {
+    const { root, paths } = await readJson(req);
+    if (typeof root !== 'string' || !Array.isArray(paths) || !paths.length || paths.length > MAX_LIST || !paths.every(p => typeof p === 'string')) {
+      throw new TransferError('보낼 항목을 고르세요. 한 번에 1,000개까지 고를 수 있습니다.');
+    }
+    const unique = [...new Set(paths)];
+    const { name, zip, scan } = await collect(root, unique);
+    for (const [key, b] of bundles) if (b.expires < Date.now() || bundles.size >= 50) bundles.delete(key);
+    const id = randomUUID();
+    bundles.set(id, { root, paths: unique, expires: Date.now() + BUNDLE_MS });
+    return { id, name, zip, files: scan.files, bytes: scan.bytes, skipped: scan.skipped.length };
+  }
+
+  async function collect(root, paths) {
+    const items = [];
+    for (const p of paths) items.push(await locateItem(root, p));
+    const scan = await scanItems(items);
+    const zip = items.length > 1 || items[0].stat.isDirectory();
+    const name = !zip ? items[0].name : (items.length === 1 ? items[0].name : `${items[0].name} 외 ${items.length - 1}개`) + '.zip';
+    return { items, scan, zip, name };
   }
 
   async function download(url, res) {
-    const { root, real, stat } = await locate(url);
-    const name = path.basename(real) || safeFileName(root.name);
+    const key = url.searchParams.get('bundle');
+    const bundle = key ? bundles.get(key) : { root: url.searchParams.get('root') || '0', paths: [url.searchParams.get('path') || ''], expires: Infinity };
+    if (!bundle || bundle.expires < Date.now()) throw new TransferError('받기 준비가 만료되었습니다. 다시 골라 주세요.', 410);
+    // 준비한 뒤에 바뀌었을 수 있으므로 경로 검사를 처음부터 다시 한다
+    const { items, scan, zip, name } = await collect(bundle.root, bundle.paths);
     // 받은 HTML·SVG가 이 서버 주소에서 실행되지 않도록 항상 첨부 파일로만 보낸다
-    const headers = { 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "sandbox; default-src 'none'" };
-    if (stat.isDirectory()) {
-      const scan = await scanFolder(real, name);
-      res.writeHead(200, { ...headers, 'Content-Type': 'application/zip', 'Content-Disposition': contentDisposition(name + '.zip') });
+    const headers = { 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "sandbox; default-src 'none'", 'Content-Disposition': contentDisposition(name) };
+    if (zip) {
+      res.writeHead(200, { ...headers, 'Content-Type': 'application/zip' });
       await pipeline(zipStream(scan.entries, scan.skipped), res);
       return;
     }
-    if (!stat.isFile()) throw new TransferError('보낼 수 없는 항목입니다.');
-    const handle = await fsp.open(real, 'r');
+    const handle = await fsp.open(items[0].real, 'r');
     try {
       const { size } = await handle.stat();
-      res.writeHead(200, { ...headers, 'Content-Type': 'application/octet-stream', 'Content-Length': size, 'Content-Disposition': contentDisposition(name) });
+      res.writeHead(200, { ...headers, 'Content-Type': 'application/octet-stream', 'Content-Length': size });
       if (!size) res.end();
       else await pipeline(handle.createReadStream({ start: 0, end: size - 1 }), res);
     } finally { await handle.close().catch(() => {}); }
   }
 
+  // 목록에서만 지운다. 원본 파일은 그대로 둔다.
+  async function clearOutbox() {
+    if (outbox) await outbox.remove(await outbox.ids());
+    return {};
+  }
+
+  // 보낸 기기가 올리기를 모두 끝내고 잠시 조용하면 한 번만 알린다
+  let uploading = 0, received = 0, receivedTimer = null;
+  function settleReceived() {
+    clearTimeout(receivedTimer);
+    if (uploading || !received) return;
+    receivedTimer = setTimeout(() => { const n = received; received = 0; if (onReceived) onReceived(n, receivedDir); }, 2000);
+    receivedTimer.unref?.();
+  }
+
+  // 겹치지 않는 이름을 찾는다. make는 이미 있으면 EEXIST로 실패해야 하므로 기존 파일을 덮어쓰지 않는다.
+  async function makeUnique(dir, wanted, isFile, make) {
+    const ext = isFile ? path.extname(wanted) : '';
+    const stem = wanted.slice(0, wanted.length - ext.length);
+    for (let n = 1; ; n++) {
+      const name = n === 1 ? wanted : `${stem} (${n})${ext}`;
+      try { return { name, made: await make(path.join(dir, name)) }; } catch (e) { if (e.code !== 'EEXIST' || n >= 1000) throw e; }
+    }
+  }
+
+  // 폴더째 보낼 때: 먼저 새 폴더를 만들고 그 이름으로 안쪽 파일을 올린다 (같은 이름의 옛 폴더와 섞이지 않게)
+  async function createFolder(url) {
+    await fsp.mkdir(receivedDir, { recursive: true });
+    const { name } = await makeUnique(receivedDir, safeFileName(url.searchParams.get('name')), false, dir => fsp.mkdir(dir));
+    return { name };
+  }
+
+  async function uploadTarget(dir) {
+    await fsp.mkdir(receivedDir, { recursive: true });
+    const parts = String(dir || '').split(/[\\/]/).filter(Boolean).map(safeFileName);
+    if (parts.length > 30) throw new TransferError('폴더가 너무 깊습니다.');
+    const target = path.join(receivedDir, ...parts);
+    if (parts.length) await fsp.mkdir(target, { recursive: true });
+    if (!isInside(await fsp.realpath(receivedDir), await fsp.realpath(target))) throw new TransferError('받은파일 폴더 밖에는 저장할 수 없습니다.', 403);
+    return target;
+  }
+
   async function upload(url, req) {
     if (Number(req.headers['content-length']) > MAX_UPLOAD) throw new TransferError('파일은 하나에 2GB까지 보낼 수 있습니다.', 413);
-    const wanted = safeFileName(url.searchParams.get('name'));
-    const ext = path.extname(wanted);
-    const stem = wanted.slice(0, wanted.length - ext.length);
-    await fsp.mkdir(receivedDir, { recursive: true });
-    let handle, file, name;
-    for (let i = 1; !handle; i++) {
-      name = i === 1 ? wanted : `${stem} (${i})${ext}`;
-      file = path.join(receivedDir, name);
-      // 'wx'는 이미 있으면 실패하므로 기존 파일을 절대 덮어쓰지 않는다
-      try { handle = await fsp.open(file, 'wx'); } catch (e) { if (e.code !== 'EEXIST' || i >= 1000) throw e; }
-    }
-    let size = 0;
-    const limit = new Transform({ transform(chunk, _enc, cb) {
-      size += chunk.length;
-      cb(size > MAX_UPLOAD ? new TransferError('파일은 하나에 2GB까지 보낼 수 있습니다.', 413) : null, chunk);
-    } });
+    uploading++;
+    clearTimeout(receivedTimer);
     try {
-      await pipeline(req, limit, handle.createWriteStream());
-      await handle.close();
-    } catch (e) {
-      // 도중에 끊긴 파일은 온전한 것처럼 남기지 않는다
-      await handle.close().catch(() => {});
-      await fsp.unlink(file).catch(() => {});
-      throw e;
+      const folder = await uploadTarget(url.searchParams.get('dir'));
+      const { name, made: handle } = await makeUnique(folder, safeFileName(url.searchParams.get('name')), true, file => fsp.open(file, 'wx'));
+      let size = 0;
+      const limit = new Transform({ transform(chunk, _enc, cb) {
+        size += chunk.length;
+        cb(size > MAX_UPLOAD ? new TransferError('파일은 하나에 2GB까지 보낼 수 있습니다.', 413) : null, chunk);
+      } });
+      try {
+        await pipeline(req, limit, handle.createWriteStream());
+        await handle.close();
+      } catch (e) {
+        // 도중에 끊긴 파일은 온전한 것처럼 남기지 않는다
+        await handle.close().catch(() => {});
+        await fsp.unlink(path.join(folder, name)).catch(() => {});
+        throw e;
+      }
+      received++;
+      return { name, size, folder: receivedDir };
+    } finally { uploading--; settleReceived(); }
+  }
+
+  // 받은 것을 다른 기기도 받게 'PC에서 보냄'에 담는다. 받은파일 폴더 안의 것만 되고 PC의 다른 파일은 담을 수 없다.
+  async function share(req) {
+    const { names, from } = await readJson(req);
+    if (!outbox || !Array.isArray(names) || !names.length || names.length > MAX_LIST || !names.every(n => typeof n === 'string' && n)) throw new TransferError('전달할 항목이 없습니다.');
+    const targets = [];
+    for (const name of names) {
+      const { real, rel } = await resolveInside(receivedDir, name);
+      if (!rel) throw new TransferError('전달할 항목이 없습니다.');
+      targets.push(real);
     }
-    return { name, size, folder: receivedDir };
+    if (onShare) onShare(typeof from === 'string' ? from : '');
+    await outbox.add(targets);
+    return { count: targets.length };
   }
 
   async function route(req, res, url) {
     const key = `${req.method} ${url.pathname}`;
     if (key === 'GET /api/files/list') return list(url);
-    if (key === 'GET /api/files/check') return check(url);
+    if (key === 'POST /api/files/prepare') return prepare(req);
+    if (key === 'POST /api/files/outbox/clear') return clearOutbox();
     if (key === 'GET /api/files/download') { await download(url, res); return undefined; }
     if (key === 'POST /api/files/upload') return upload(url, req);
+    if (key === 'POST /api/files/folder') return createFolder(url);
+    if (key === 'POST /api/files/share') return share(req);
     if (key === 'GET /api/files/clipboard') return { text: await readClipboard() || '' };
     if (key === 'POST /api/files/clipboard') {
       const text = await readText(req, MAX_TEXT);

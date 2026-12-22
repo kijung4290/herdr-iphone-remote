@@ -84,8 +84,27 @@
       {
         "command": "aiTerminalStudio.scrollDown",
         "title": "터미널 아래로 스크롤"
+      },
+      {
+        "command": "aiTerminalStudio.sendToDevices",
+        "title": "아이폰·노트북으로 옮기기"
       }
-    ]
+    ],
+    "menus": {
+      "explorer/context": [
+        {
+          "command": "aiTerminalStudio.sendToDevices",
+          "when": "resourceScheme == file",
+          "group": "5_cutcopypaste@9"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "aiTerminalStudio.sendToDevices",
+          "when": "false"
+        }
+      ]
+    }
   },
   "dependencies": {
     "@xterm/addon-unicode11": "^0.9.0",
