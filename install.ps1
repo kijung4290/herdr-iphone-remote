@@ -36,9 +36,9 @@ New-Item -ItemType Directory -Force -Path $ExtDir | Out-Null
 Copy-Item (Join-Path $Here 'extension\*') $ExtDir -Recurse -Force
 Write-Host "[1/3] VS Code 확장 설치: $ExtDir" -ForegroundColor Green
 
-# 라이브러리: 푸시 알림(web-push), 채팅 보기 터미널 해석(@xterm/headless·addon-unicode11)
-# 없어도 원격 제어는 동작하고 알림·채팅 보기만 꺼진다
-$Modules = @('web-push', '@xterm\headless', '@xterm\addon-unicode11')
+# 라이브러리: 푸시 알림(web-push), 채팅 보기 터미널 해석(@xterm/headless·addon-unicode11), 사이드바 QR(qrcode-generator)
+# 없어도 원격 제어는 동작하고 알림·채팅 보기·QR만 꺼진다
+$Modules = @('web-push', '@xterm\headless', '@xterm\addon-unicode11', 'qrcode-generator')
 if (@($Modules | Where-Object { -not (Test-Path (Join-Path $ExtDir "node_modules\$_")) }).Count) {
     if (Get-Command npm -ErrorAction SilentlyContinue) {
         Push-Location $ExtDir

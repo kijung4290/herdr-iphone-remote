@@ -1,4 +1,4 @@
-param(
+﻿param(
     [string]$Cmd = "capture",
     [string]$Mode = "mon1",
     [double]$RelX = 0.5,
@@ -79,39 +79,44 @@ function Get-TargetBox([string]$m) {
 function Invoke-Capture([string]$m) {
     $box = Get-TargetBox $m
     $bmp = New-Object System.Drawing.Bitmap $box.W, $box.H
-    $g = [System.Drawing.Graphics]::FromImage($bmp)
-    $srcPt = New-Object System.Drawing.Point($box.X, $box.Y)
-    $dstPt = [System.Drawing.Point]::Empty
-    $sz = New-Object System.Drawing.Size($box.W, $box.H)
-    $g.CopyFromScreen($srcPt, $dstPt, $sz)
+    $g = $null
+    $ms = $null
+    try {
+        $g = [System.Drawing.Graphics]::FromImage($bmp)
+        $srcPt = New-Object System.Drawing.Point($box.X, $box.Y)
+        $dstPt = [System.Drawing.Point]::Empty
+        $sz = New-Object System.Drawing.Size($box.W, $box.H)
+        $g.CopyFromScreen($srcPt, $dstPt, $sz)
 
-    # Draw the mouse cursor as an iOS-style blue dot with a white ring so it shows on iPhone
-    $cur = [System.Windows.Forms.Cursor]::Position
-    $cx = $cur.X - $box.X
-    $cy = $cur.Y - $box.Y
-    if ($cx -ge 0 -and $cx -le $box.W -and $cy -ge 0 -and $cy -le $box.H) {
-        $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
-        $halo = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(70, 10, 132, 255))
-        $ring = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(255, 255, 255, 255))
-        $core = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(255, 10, 132, 255))
-        $g.FillEllipse($halo, $cx - 16, $cy - 16, 32, 32)
-        $g.FillEllipse($ring, $cx - 9, $cy - 9, 18, 18)
-        $g.FillEllipse($core, $cx - 6, $cy - 6, 12, 12)
-        $halo.Dispose()
-        $ring.Dispose()
-        $core.Dispose()
+        # Draw the mouse cursor as an iOS-style blue dot with a white ring so it shows on iPhone
+        $cur = [System.Windows.Forms.Cursor]::Position
+        $cx = $cur.X - $box.X
+        $cy = $cur.Y - $box.Y
+        if ($cx -ge 0 -and $cx -le $box.W -and $cy -ge 0 -and $cy -le $box.H) {
+            $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+            $halo = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(70, 10, 132, 255))
+            $ring = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(255, 255, 255, 255))
+            $core = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(255, 10, 132, 255))
+            try {
+                $g.FillEllipse($halo, $cx - 16, $cy - 16, 32, 32)
+                $g.FillEllipse($ring, $cx - 9, $cy - 9, 18, 18)
+                $g.FillEllipse($core, $cx - 6, $cy - 6, 12, 12)
+            } finally {
+                $halo.Dispose()
+                $ring.Dispose()
+                $core.Dispose()
+            }
+        }
+
+        $ms = New-Object System.IO.MemoryStream
+        $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Jpeg)
+        return [Convert]::ToBase64String($ms.ToArray())
+    } finally {
+        if ($ms) { $ms.Dispose() }
+        if ($g) { $g.Dispose() }
+        $bmp.Dispose()
     }
-
-    $ms = New-Object System.IO.MemoryStream
-    $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Jpeg)
-    $g.Dispose()
-    $bmp.Dispose()
-    $b64 = [Convert]::ToBase64String($ms.ToArray())
-    $ms.Dispose()
-    return $b64
 }
-
-$script:SelfPath = $MyInvocation.MyCommand.Path
 
 function Get-ForegroundProcName {
     $fgPid = [uint32]0
@@ -128,45 +133,32 @@ function Move-CursorChecked([int]$x, [int]$y) {
     return ([Math]::Abs($pt.X - $x) -le 2 -and [Math]::Abs($pt.Y - $y) -le 2)
 }
 
-# When an ADMIN window holds the focus (e.g. TouchEn "TEWeb" or AhnLab grab it at boot),
-# Windows silently drops cursor moves from a normal-rights process, and TouchEn nxWeb can even
-# block input while TEWeb holds the foreground. Grab focus via an invisible TopMost window,
-# hand focus to VS Code or the taskbar, and if TEWeb* is still blocking, restart TEWeb* processes.
 function Invoke-FocusRescue {
-    try {
-        [void](Invoke-GrabFocus)
-    } catch {}
-    try {
-        $p = Start-Process powershell.exe -PassThru -WindowStyle Hidden -ArgumentList @(
-            "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
-            "-File", "`"$script:SelfPath`"", "-Cmd", "grabfocus")
-        [void]$p.WaitForExit(4000)
-    } catch {}
-    $fg = Get-ForegroundProcName
-    if ($fg -like "TEWeb*") {
-        Get-Process TEWeb* -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-        Start-Sleep -Milliseconds 60
-    }
+    try { [void](Invoke-GrabFocus) } catch {}
 }
 
 function Invoke-GrabFocus {
     $f = New-Object System.Windows.Forms.Form
-    $f.FormBorderStyle = 'None'; $f.ShowInTaskbar = $false; $f.Opacity = 0.01; $f.TopMost = $true
-    $f.StartPosition = 'Manual'
-    $f.Location = New-Object System.Drawing.Point(0, 0)
-    $f.Size = New-Object System.Drawing.Size(2, 2)
-    $f.Add_Shown({
-        $f.Activate()
-        $codeWin = (Get-Process Code -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1).MainWindowHandle
-        if ($codeWin) {
-            [void][WinMouse]::SetForegroundWindow($codeWin)
-        } else {
-            [void][WinMouse]::SetForegroundWindow([WinMouse]::FindWindow("Shell_TrayWnd", $null))
-        }
-        $f.Close()
-    })
-    [void]$f.ShowDialog()
-    return "FOCUS:$(Get-ForegroundProcName)"
+    try {
+        $f.FormBorderStyle = 'None'; $f.ShowInTaskbar = $false; $f.Opacity = 0.01; $f.TopMost = $true
+        $f.StartPosition = 'Manual'
+        $f.Location = New-Object System.Drawing.Point(0, 0)
+        $f.Size = New-Object System.Drawing.Size(2, 2)
+        $f.Add_Shown({
+            $f.Activate()
+            $codeWin = (Get-Process Code -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1).MainWindowHandle
+            if ($codeWin) {
+                [void][WinMouse]::SetForegroundWindow($codeWin)
+            } else {
+                [void][WinMouse]::SetForegroundWindow([WinMouse]::FindWindow("Shell_TrayWnd", $null))
+            }
+            $f.Close()
+        })
+        [void]$f.ShowDialog()
+        return "FOCUS:$(Get-ForegroundProcName)"
+    } finally {
+        $f.Dispose()
+    }
 }
 
 function Invoke-Click([string]$m, [double]$rx, [double]$ry, [string]$type) {
@@ -297,8 +289,8 @@ public class WinClose {
 "@
     Add-Type -TypeDefinition $winEnum -ErrorAction SilentlyContinue
 
-    # VS Code hosts this remote server, so closing it would cut the iPhone off
-    $keep = @('Code', 'tailscale-ipn', 'ttyd', 'cloudflared', 'ShellExperienceHost',
+    # VS Code(원격 서버 호스트)와 함께 상시 실행되는 Herdr·Tailscale은 닫지 않는다
+    $keep = @('Code', 'herdr-app', 'herdr-core', 'tailscale-ipn', 'ShellExperienceHost',
               'StartMenuExperienceHost', 'SearchHost', 'SearchApp', 'TextInputHost', 'LockApp')
     $closed = 0
     foreach ($w in [WinClose]::TopWindows()) {
@@ -312,74 +304,14 @@ public class WinClose {
     return "CLOSED:$closed"
 }
 
-$dlgApi = @"
-using System; using System.Text; using System.Collections.Generic; using System.Runtime.InteropServices;
-public class AhnDlg {
-    public delegate bool EP(IntPtr h, IntPtr l);
-    [DllImport("user32.dll")] static extern bool EnumWindows(EP cb, IntPtr l);
-    [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr p, EP cb, IntPtr l);
-    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
-    [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
-    static string T(IntPtr h) { var s = new StringBuilder(512); GetWindowText(h, s, 512); return s.ToString(); }
-    static string C(IntPtr h) { var s = new StringBuilder(256); GetClassName(h, s, 256); return s.ToString(); }
-    public static List<IntPtr> Find() {
-        var l = new List<IntPtr>();
-        EnumWindows((h, x) => {
-            if (IsWindowVisible(h) && C(h) == "#32770" && T(h).StartsWith("AhnLab")) l.Add(h);
-            return true;
-        }, IntPtr.Zero);
-        return l;
-    }
-    // Works only when the dialog is NOT elevated; elevated ones need the admin task
-    public static void PressNo(string noText) {
-        foreach (var d in Find()) {
-            EnumChildWindows(d, (h, x) => {
-                if (C(h) != "Button") return true;
-                string t = T(h).Replace("&", "");
-                if (t.StartsWith(noText) || t == "No") { PostMessage(h, 0x00F5, IntPtr.Zero, IntPtr.Zero); return false; }
-                return true;
-            }, IntPtr.Zero);
-        }
-    }
-}
-"@
-Add-Type -TypeDefinition $dlgApi -ErrorAction SilentlyContinue
-
-# Press "No" on AhnLab dialogs (e.g. "hosts file changed, restore?").
-# NO:none = no dialog, NO:done = closed, NO:setup = admin task missing, NO:blocked = still open
 function Invoke-PressNo {
-    if ([AhnDlg]::Find().Count -eq 0) { return "NO:none" }
-    $noText = -join [char[]](0xC544, 0xB2C8, 0xC624)  # "아니오" (this file is read as ANSI)
-    [AhnDlg]::PressNo($noText)
-    $hasTask = $false
-    for ($i = 0; $i -lt 20; $i++) {
-        Start-Sleep -Milliseconds 150
-        if ([AhnDlg]::Find().Count -eq 0) { return "NO:done" }
-        if ($i -eq 2) {
-            & schtasks.exe /run /tn "VSCodeRemote-PressNo" 2>$null | Out-Null
-            $hasTask = ($LASTEXITCODE -eq 0)
-            if (-not $hasTask) { return "NO:setup" }
-        }
-    }
-    return "NO:blocked"
+    & (Join-Path $PSScriptRoot 'press-no-admin.ps1') -WithTaskFallback
 }
 
 function Invoke-UnlockClick {
-    $killed = 0
-    $targets = @("TEWeb", "TEWeb64", "TEWebP", "TEWebP64")
-    foreach ($name in $targets) {
-        $procs = Get-Process -Name $name -ErrorAction SilentlyContinue
-        foreach ($p in $procs) {
-            try {
-                Stop-Process -Id $p.Id -Force -ErrorAction Stop
-                $killed++
-            } catch {}
-        }
-    }
-    try { [void](Invoke-GrabFocus) } catch {}
-    return "UNLOCKED:$killed"
+    $focus = Invoke-GrabFocus
+    if ($focus -in @('FOCUS:Code', 'FOCUS:explorer')) { return 'UNLOCKED:0' }
+    return 'UNLOCKED:blocked'
 }
 
 # Win 키 조합 (SendKeys는 Win 키를 못 보내므로 keybd_event 사용)
@@ -536,6 +468,9 @@ if ($Cmd -eq "agent") {
     $allowed = @("click", "drag", "dragonly", "wheel", "sendkey", "typetext", "unlockclick", "winkey", "ping")
     while ($true) {
         $client = $listener.AcceptTcpClient()
+        $stream = $null
+        $reader = $null
+        $writer = $null
         try {
             $stream = $client.GetStream()
             $stream.ReadTimeout = 1500
@@ -548,9 +483,12 @@ if ($Cmd -eq "agent") {
             while ($true) {
                 if ($listener.Pending()) { break }
                 if (-not $stream.DataAvailable) {
-                    if ($client.Client.Poll(1000, [System.Net.Sockets.SelectMode]::SelectRead) -and $client.Client.Available -eq 0) { break }
-                    Start-Sleep -Milliseconds 15
-                    continue
+                    # OS 커널 수준으로 최대 100ms 대기: 유휴 CPU 점유를 줄이면서 데이터 도착 시 즉시 깨어난다
+                    if ($client.Client.Poll(100000, [System.Net.Sockets.SelectMode]::SelectRead)) {
+                        if ($client.Client.Available -eq 0) { break }
+                    } else {
+                        continue
+                    }
                 }
                 $line = $reader.ReadLine()
                 if ($null -eq $line) { break }
@@ -567,6 +505,9 @@ if ($Cmd -eq "agent") {
             }
         } catch {
         } finally {
+            if ($writer) { try { $writer.Dispose() } catch {} }
+            if ($reader) { try { $reader.Dispose() } catch {} }
+            if ($stream) { try { $stream.Dispose() } catch {} }
             $client.Close()
         }
     }

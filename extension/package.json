@@ -87,13 +87,10 @@
       }
     ]
   },
-  "scripts": {
-    "test": "node --test tests/workspace.test.cjs tests/terminal-mirror.test.cjs",
-    "test:browser": "node tests/browser-smoke.cjs"
-  },
   "dependencies": {
     "@xterm/addon-unicode11": "^0.9.0",
     "@xterm/headless": "^6.0.0",
+    "qrcode-generator": "^2.0.4",
     "web-push": "^3.6.7"
   }
 }

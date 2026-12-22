@@ -3,6 +3,7 @@
   'use strict';
   const $ = id => document.getElementById(id);
   const labels = { opened: '터미널 열림', sent: '입력 보냄', waiting: '입력 대기', done: '완료', stopped: '중단 요청', closed: '닫힘', detached: '연결 없음', error: '오류' };
+  const liveLabels = { busy: '작업 중', working: '작업 중', idle: '입력 대기', done: '완료', blocked: '답변 필요' };
   let state = { agents: [], sessions: [], terminals: [] };
   let selected = '';
   try { selected = localStorage.getItem('remote_workspace_target') || ''; } catch (_) {}
@@ -48,11 +49,12 @@
   function target() { return state.terminals.find(t => t.id === selected); }
 
   const root = $('workspaceRoot');
-  root.innerHTML = '<div class="ws-heading"><div><span class="ws-eyebrow">내 PC의 에이전트</span><h2>AI 작업실 <span id="wsCount"></span></h2></div><button type="button" class="ws-button ws-primary" id="wsNew">＋ 새 작업</button></div>' +
+  root.innerHTML = '<div class="ws-heading"><div><span class="ws-eyebrow">내 PC의 에이전트</span><h2>AI 작업실 <span id="wsCount"></span></h2></div><div class="ws-head-actions"><button type="button" class="ws-button" id="wsResume">이전 대화</button><button type="button" class="ws-button ws-primary" id="wsNew">＋ 새 작업</button></div></div>' +
     '<div id="wsError" class="ws-error" role="status" hidden></div><div id="wsTasks" class="ws-tasks"></div>' +
     '<div class="ws-footer"><button type="button" id="wsHistory" class="ws-text">닫힌 작업 보기</button><button type="button" id="wsManage" class="ws-text">에이전트 관리 ↗</button></div>' +
     '<div class="ws-target" id="wsTarget" role="status"></div>';
   $('wsNew').onclick = () => newSession();
+  $('wsResume').onclick = () => openRecent();
   $('wsHistory').onclick = () => { showClosed = !showClosed; signature = ''; render(); };
   $('wsManage').onclick = () => { setMenuTab('agent'); scrollToRemoteTools($('workspaceAgents')); };
 
@@ -97,11 +99,13 @@
     dialogReturnFocus = document.activeElement;
     $('wsDialogTitle').textContent = title;
     $('wsFields').replaceChildren(); $('wsFormError').textContent = '';
-    $('wsSave').textContent = saveLabel;
+    $('wsSave').textContent = saveLabel || '';
+    $('wsSave').hidden = !submit;
+    $('wsCancel').textContent = submit ? '취소' : '닫기';
     populate();
     $('wsForm').onsubmit = async e => {
       e.preventDefault();
-      if ($('wsSave').disabled) return;
+      if (!submit || $('wsSave').disabled) return;
       $('wsSave').disabled = true; $('wsCancel').disabled = true; $('wsDismiss').disabled = true;
       $('wsFormError').textContent = '';
       try { await submit(); closeDialog(); await loadState(); }
@@ -153,6 +157,73 @@
       inputField('완료한 일·남은 일·주의할 점', 'wsNotes', s.notes, { multiline: true, max: 8000, placeholder: '다음 에이전트가 알아야 할 내용을 적어 주세요.' });
     }, () => request('updateSession', Object.assign({ id: s.id, title: $('wsTitle').value, notes: $('wsNotes').value }, s.open ? { status: $('wsTaskStatus').value } : {})));
   }
+  // 이미 열려 있는 터미널을 작업실에 등록 (터미널에는 아무것도 입력하지 않는다)
+  async function adopt(t) {
+    try {
+      await request('adoptTerminal', { terminalId: t.id });
+      remember(t.id);
+      await loadState();
+      showToast('작업실에 추가했어요. 메모·상태와 이어 맡기기를 쓸 수 있어요.');
+    } catch (e) { report(e); }
+  }
+  function ago(iso) {
+    const m = Math.round((Date.now() - Date.parse(iso)) / 60000);
+    if (!(m >= 1)) return '방금';
+    if (m < 60) return m + '분 전';
+    const h = Math.round(m / 60);
+    if (h < 24) return h + '시간 전';
+    const d = Math.round(h / 24);
+    return d < 30 ? d + '일 전' : iso.slice(0, 10);
+  }
+  function shortFolder(p) { return String(p || '').split(/[\\/]/).filter(Boolean).slice(-2).join('/'); }
+  // /resume처럼 지난 대화 목록. 고르면 그 폴더에서 claude --resume(또는 codex resume)으로 새 터미널을 연다.
+  function openRecent() {
+    let timer, token = 0;
+    async function load(query) {
+      const mine = ++token;
+      const list = $('wsRecentList');
+      if (!list.childElementCount) list.appendChild(node('p', 'ws-empty', '대화 기록을 읽는 중…'));
+      try {
+        const items = await request('recentChats', { query });
+        if (mine !== token || !list.isConnected) return;
+        list.replaceChildren();
+        if (!items.length) list.appendChild(node('p', 'ws-empty', query ? '찾는 대화가 없어요.' : '이 PC에 남은 Claude·Codex 대화가 없어요.'));
+        items.forEach(h => {
+          const b = button('', () => resume(h), 'ws-recent');
+          const line = node('span', 'ws-task-line');
+          line.appendChild(node('span', 'ws-agent-name', (h.provider === 'codex' ? 'Codex' : 'Claude') + ' · ' + ago(h.updatedAt)));
+          if (h.terminalId) line.appendChild(node('span', 'ws-state ws-state-done', '열려 있음 · 전환'));
+          else if (h.runningElsewhere) line.appendChild(node('span', 'ws-state ws-state-waiting', '다른 곳에서 실행 중'));
+          b.appendChild(line);
+          b.appendChild(node('strong', '', h.title));
+          if (h.preview && h.preview !== h.title) b.appendChild(node('span', 'ws-recent-preview', h.preview));
+          const folder = node('span', 'ws-folder', shortFolder(h.cwd) + (h.branch ? ' · ' + h.branch : '')); folder.title = h.cwd; b.appendChild(folder);
+          b.disabled = h.runningElsewhere;
+          list.appendChild(b);
+        });
+      } catch (e) {
+        if (mine === token) $('wsFormError').textContent = e.message;
+      }
+    }
+    async function resume(h) {
+      $('wsFormError').textContent = '';
+      try {
+        const r = await request('resumeChat', { provider: h.provider, sessionId: h.id });
+        closeDialog();
+        remember(r.id);
+        showSelectedTerminal();
+        await loadState();
+        showToast(r.switched ? '이미 열려 있는 터미널로 전환했어요.' : '대화를 이어서 열었어요. 실행 화면을 확인하세요.');
+      } catch (e) { $('wsFormError').textContent = e.message; }
+    }
+    openDialog('이전 대화 이어서 열기', '', () => {
+      const q = inputField('찾기', 'wsRecentQuery', '', { type: 'search', placeholder: '제목·내용·폴더로 찾기', max: 100 });
+      q.oninput = () => { clearTimeout(timer); timer = setTimeout(() => load(q.value), 250); };
+      const list = node('div', 'ws-recent-list'); list.id = 'wsRecentList'; $('wsFields').appendChild(list);
+      $('wsFields').appendChild(node('p', 'ws-help', '고르면 그 폴더에서 새 터미널을 열고 대화를 이어 갑니다. 이미 VS Code나 Herdr 터미널에서 실행 중인 대화는 그 터미널로 전환합니다.'));
+      load('');
+    }, null);
+  }
   async function removeAgent(a) {
     if (!confirm(a.name + '을 에이전트 목록에서 삭제할까요? 기존 작업은 유지됩니다.')) return;
     try { await request('deleteAgent', { id: a.id }); await loadState(); } catch (e) { report(e); }
@@ -170,10 +241,12 @@
     $('wsError').hidden = available && !state.error;
     $('wsError').textContent = state.error || 'VS Code 연결을 기다리고 있습니다. PC 화면 제어는 계속 사용할 수 있습니다.';
     const open = state.sessions.filter(s => s.open);
-    $('wsCount').textContent = open.length ? String(open.length) : '';
+    const total = open.length + state.terminals.filter(t => !t.task).length;
+    $('wsCount').textContent = total ? String(total) : '';
     const tasks = $('wsTasks'); tasks.replaceChildren();
     const visible = state.sessions.filter(s => s.open || showClosed);
-    if (!visible.length) tasks.appendChild(node('p', 'ws-empty', '에이전트를 골라 새 작업을 열어 보세요. 같은 에이전트도 여러 작업으로 나눌 수 있습니다.'));
+    const loose = state.terminals.filter(t => !t.task);
+    if (!visible.length && !loose.length) tasks.appendChild(node('p', 'ws-empty', '에이전트를 골라 새 작업을 열어 보세요. 같은 에이전트도 여러 작업으로 나눌 수 있습니다.'));
     visible.forEach(s => {
       const a = state.agents.find(a => a.id === s.agentId);
       const card = node('article', 'ws-task' + (s.id === selected ? ' is-selected' : ''));
@@ -184,6 +257,8 @@
       line.appendChild(node('span', 'ws-agent-name', s.agentName));
       line.appendChild(node('span', 'ws-state ws-state-' + s.status, labels[s.status] || '상태 확인'));
       main.appendChild(line); main.appendChild(node('strong', '', s.title));
+      const live = s.open && state.terminals.find(t => t.id === s.id)?.agent;
+      if (live && live.title && live.title !== s.title) main.appendChild(node('span', 'ws-live', 'Claude 대화 · ' + live.title));
       const folder = node('span', 'ws-folder', s.cwd); folder.title = s.cwd; main.appendChild(folder);
       card.appendChild(main);
       if (s.status === 'detached') {
@@ -194,6 +269,31 @@
       actions.appendChild(button('이어 맡기기', () => newSession(undefined, s), 'ws-text'));
       if (!s.open) actions.appendChild(button('기록 삭제', () => forget(s), 'ws-text ws-danger'));
       card.appendChild(actions); tasks.appendChild(card);
+    });
+    if (loose.length) {
+      const title = node('p', 'ws-section', 'PC에 열려 있는 터미널');
+      tasks.appendChild(title);
+    }
+    loose.forEach(t => {
+      const card = node('article', 'ws-task ws-loose' + (t.id === selected ? ' is-selected' : ''));
+      card.style.setProperty('--agent-color', t.agent ? (state.agents.find(a => a.id === t.agent.provider)?.color || '#d97745') : 'var(--sep)');
+      const main = button('', () => select(t.id), 'ws-task-main');
+      main.setAttribute('aria-pressed', String(t.id === selected));
+      const line = node('span', 'ws-task-line');
+      line.appendChild(node('span', 'ws-agent-name', (t.agent ? (t.agent.provider === 'codex' ? 'Codex' : 'Claude') : '터미널') + (t.source === 'herdr' ? ' · Herdr' : ' · VS Code')));
+      const st = t.agent ? liveLabels[t.agent.status] : t.active ? 'PC에서 보는 중' : '';
+      if (st) line.appendChild(node('span', 'ws-state' + (['idle', 'blocked'].includes(t.agent?.status) ? ' ws-state-waiting' : ''), st));
+      main.appendChild(line);
+      main.appendChild(node('strong', '', (t.agent && t.agent.title) || t.name));
+      const folder = node('span', 'ws-folder', t.cwd || t.name); folder.title = t.cwd || t.name; main.appendChild(folder);
+      card.appendChild(main);
+      // 작업 기록은 VS Code 터미널 기준이라 Herdr 터미널은 보기·입력만 한다
+      if (t.source !== 'herdr') {
+        const actions = node('div', 'ws-task-actions');
+        actions.appendChild(button('작업실에 추가', () => adopt(t), 'ws-text'));
+        card.appendChild(actions);
+      }
+      tasks.appendChild(card);
     });
     $('wsHistory').textContent = showClosed ? '닫힌 작업 숨기기' : '닫힌 작업 보기';
     const t = target();
@@ -226,7 +326,8 @@
     get selectedTerminalId() { return selected; },
     acceptState(data) {
       state = Object.assign({ agents: [], sessions: [], terminals: [], workspaceAvailable: false }, data);
-      if (!selected && state.terminals.length) remember((state.terminals.find(t => t.active) || state.terminals[0]).id);
+      const stale = selected && !state.terminals.some(t => t.id === selected) && !state.sessions.some(s => s.id === selected);
+      if ((!selected || stale) && state.terminals.length) remember((state.terminals.find(t => t.active) || state.terminals[0]).id);
       render();
     },
     selectTerminal(id) { return select(id); },

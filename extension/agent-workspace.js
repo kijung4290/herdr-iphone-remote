@@ -3,18 +3,44 @@
 const fs = require('fs');
 const path = require('path');
 const { randomUUID } = require('crypto');
-const { execFileSync } = require('child_process');
+const { execFile, execFileSync } = require('child_process');
+const { AgentSessions, SESSION_ID } = require('./agent-sessions');
 
 let cachedUserPath = null;
+let warmingUserPath = false;
 
-function readWindowsUserPath() {
-  if (cachedUserPath !== null) return cachedUserPath;
-  const fallback = [
+function fallbackUserPathEntries() {
+  return [
     process.env.APPDATA && path.join(process.env.APPDATA, 'npm'),
     process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'agy', 'bin'),
     process.env.USERPROFILE && path.join(process.env.USERPROFILE, '.local', 'bin'),
     process.env.USERPROFILE && path.join(process.env.USERPROFILE, '.bun', 'bin')
   ].filter(Boolean);
+}
+
+function mergeUserPathEntries(fromReg) {
+  return (fromReg ? String(fromReg).split(';') : []).concat(fallbackUserPathEntries()).map(s => s.trim()).filter(Boolean);
+}
+
+// 첫 작업 생성 때 이벤트 루프가 멈추지 않도록 사용자 PATH를 백그라운드로 미리 읽어 둔다
+function warmWindowsUserPath() {
+  if (process.platform !== 'win32' || cachedUserPath !== null || warmingUserPath) return;
+  warmingUserPath = true;
+  execFile(
+    'powershell.exe',
+    ['-NoProfile', '-NonInteractive', '-Command', "[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); [Environment]::GetEnvironmentVariable('Path','User')"],
+    { encoding: 'utf8', timeout: 2500, windowsHide: true },
+    (err, stdout) => {
+      warmingUserPath = false;
+      if (cachedUserPath === null) {
+        cachedUserPath = mergeUserPathEntries(err ? '' : stdout.trim());
+      }
+    }
+  );
+}
+
+function readWindowsUserPath() {
+  if (cachedUserPath !== null) return cachedUserPath;
   let fromReg = '';
   try {
     fromReg = execFileSync(
@@ -23,10 +49,11 @@ function readWindowsUserPath() {
       { encoding: 'utf8', timeout: 2500, windowsHide: true }
     ).trim();
   } catch (_) {}
-  const entries = (fromReg ? fromReg.split(';') : []).concat(fallback).map(s => s.trim()).filter(Boolean);
-  cachedUserPath = entries;
+  cachedUserPath = mergeUserPathEntries(fromReg);
   return cachedUserPath;
 }
+
+warmWindowsUserPath();
 
 function buildTerminalEnv(id) {
   const env = { REMOTE_SESSION_ID: id, REMOTE_NOTIFY_PORT: '7788' };
@@ -70,10 +97,13 @@ function field(value, label, max, required = false) {
 }
 
 class AgentWorkspace {
-  constructor(vscode, file) {
+  constructor(vscode, file, records = new AgentSessions()) {
     this.vscode = vscode;
     this.file = file;
+    this.records = records; // Claude·Codex 대화 기록 (읽기 전용)
     this.termIds = new WeakMap();
+    this.pids = new WeakMap(); // 터미널 → 셸 pid (0: 알 수 없음)
+    this.pidPending = new WeakSet();
     this.bindings = new Map();
     this.store = { version: 1, agents: DEFAULT_AGENTS.map(a => ({ ...a })), sessions: [] };
     this.error = '';
@@ -104,20 +134,59 @@ class AgentWorkspace {
     }
   }
 
+  // 셸 pid는 Promise로만 받을 수 있다. 받기 전에는 ID를 정하지 않는다(정했다가 바꾸면 휴대폰의 선택이 끊긴다).
+  pidOf(term) {
+    if (this.pids.has(term)) return this.pids.get(term);
+    const p = term.processId;
+    if (!p || typeof p.then !== 'function') {
+      this.pids.set(term, Number.isInteger(p) ? p : 0);
+      return this.pids.get(term);
+    }
+    if (!this.pidPending.has(term)) {
+      this.pidPending.add(term);
+      p.then(pid => this.pids.set(term, Number.isInteger(pid) ? pid : 0), () => this.pids.set(term, 0));
+    }
+    return undefined;
+  }
+
+  // 셸 pid로 ID를 만들어 확장이 다시 켜지거나 창을 새로 불러와도 같은 ID가 나오게 한다
   idFor(term) {
     let id = this.termIds.get(term);
-    if (!id) {
-      const envId = term.creationOptions && term.creationOptions.env && term.creationOptions.env.REMOTE_SESSION_ID;
-      const restored = this.store.sessions.find(s => s.id === envId || (s.terminalName && (s.terminalName === term.name || s.terminalName === term.creationOptions?.name)));
-      id = restored ? restored.id : `terminal-${randomUUID()}`;
-      this.termIds.set(term, id);
+    if (id) return id;
+    const envId = term.creationOptions && term.creationOptions.env && term.creationOptions.env.REMOTE_SESSION_ID;
+    // 가져온 작업은 이름이 흔해서(pwsh 등) 이름으로 맞추지 않고 pid로만 맞춘다
+    const restored = this.store.sessions.find(s => s.id === envId || (!s.adopted && s.terminalName && (s.terminalName === term.name || s.terminalName === term.creationOptions?.name)));
+    if (restored) id = restored.id;
+    else {
+      const pid = this.pidOf(term);
+      if (pid === undefined) return null;
+      const adopted = pid && this.store.sessions.find(s => s.adopted && s.pid === pid);
+      id = adopted ? adopted.id : pid ? `terminal-p${pid}` : `terminal-${randomUUID()}`;
     }
+    this.termIds.set(term, id);
     return id;
   }
 
   sync() {
     this.bindings.clear();
-    for (const term of this.vscode.window.terminals) this.bindings.set(this.idFor(term), term);
+    for (const term of this.vscode.window.terminals) {
+      const id = this.idFor(term);
+      if (id) this.bindings.set(id, term);
+    }
+  }
+
+  // 터미널 안에서 돌고 있는 Claude 대화 (셸 pid → ~/.claude/sessions/<pid>.json)
+  liveAgents() {
+    const byTerm = new Map();
+    try {
+      const shells = this.vscode.window.terminals.map(t => this.pids.get(t)).filter(Boolean);
+      const live = this.records.liveByShell(shells);
+      for (const t of this.vscode.window.terminals) {
+        const hit = live.get(this.pids.get(t));
+        if (hit) byTerm.set(t, { provider: 'claude', sessionId: hit.sessionId, status: hit.status, title: this.records.claudeTitle(hit.sessionId) });
+      }
+    } catch (_) {}
+    return byTerm;
   }
 
   resolve(id, allowActive = false) {
@@ -129,9 +198,12 @@ class AgentWorkspace {
 
   state() {
     this.sync();
+    const live = this.liveAgents();
+    const taskIds = new Set(this.store.sessions.map(s => s.id));
     const terminals = this.vscode.window.terminals.map((t, index) => ({
-      id: this.idFor(t), index, name: t.name, active: t === this.vscode.window.activeTerminal
-    }));
+      id: this.idFor(t), index, name: t.name, active: t === this.vscode.window.activeTerminal,
+      cwd: cwdOf(t), agent: live.get(t) || null
+    })).filter(t => t.id).map(t => ({ ...t, task: taskIds.has(t.id) }));
     return {
       agents: this.store.agents,
       sessions: this.store.sessions.map(s => ({
@@ -178,14 +250,16 @@ class AgentWorkspace {
     this.commit(() => { this.store.agents = this.store.agents.filter(a => a.id !== id); });
   }
 
-  create(data) {
+  // launch: 이어서 열기에서 쓰는 실행 명령·원래 대화 ID
+  create(data, launch = {}) {
     const agent = this.store.agents.find(a => a.id === data.agentId);
     if (!agent) throw new Error('사용할 에이전트를 선택하세요.');
     const id = randomUUID();
     const title = field(data.title || `${agent.name} 작업`, '작업 이름', 80, true);
     const cwd = this.folder(field(data.cwd || agent.cwd || '', '작업 폴더', 1024));
+    const command = launch.command || agent.command;
     const session = {
-      id, title, agentId: agent.id, agentName: agent.name, command: agent.command, cwd,
+      id, title, agentId: agent.id, agentName: agent.name, command, cwd, ...(launch.resumeOf ? { resumeOf: launch.resumeOf } : {}),
       terminalName: `${agent.name} · ${title} [${id.slice(0, 8)}]`,
       status: 'opened', notes: '', lastPrompt: '', lastMessage: '', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString()
     };
@@ -202,13 +276,63 @@ class AgentWorkspace {
       this.termIds.set(term, id);
       this.bindings.set(id, term);
       term.show(false);
-      term.sendText(agent.command, true);
+      term.sendText(command, true);
     } catch (e) {
       if (term) term.dispose();
       this.commit(() => { this.store.sessions = this.store.sessions.filter(s => s.id !== id); });
       throw e;
     }
     return session;
+  }
+
+  // 이미 열려 있는 터미널을 작업실 작업으로 등록한다. 터미널에는 아무것도 입력하지 않는다.
+  adopt(data) {
+    const term = this.resolve(data.terminalId);
+    const id = this.idFor(term);
+    if (this.store.sessions.some(s => s.id === id)) throw new Error('이미 작업실에 있는 터미널입니다.');
+    const live = this.liveAgents().get(term);
+    const name = String(term.name || '').toLowerCase();
+    const guess = live ? 'claude' : this.store.agents.find(a => name.includes(a.command.split(/\s/)[0].toLowerCase()) || name.includes(a.name.toLowerCase()))?.id;
+    const agent = this.store.agents.find(a => a.id === (data.agentId || guess));
+    const title = field(data.title || live?.title || term.name || '가져온 터미널', '작업 이름', 80, true);
+    const now = new Date().toISOString();
+    const session = {
+      id, title, agentId: agent ? agent.id : '', agentName: agent ? agent.name : '터미널', command: '',
+      cwd: cwdOf(term) || this.state().defaultCwd, terminalName: term.name, adopted: true,
+      ...(this.pids.get(term) ? { pid: this.pids.get(term) } : {}), ...(live ? { resumeOf: live.sessionId } : {}),
+      status: 'opened', notes: '', lastPrompt: '', lastMessage: '', createdAt: now, updatedAt: now
+    };
+    this.commit(() => {
+      if (this.store.sessions.length >= 500) throw new Error('보관 중인 작업이 500개입니다. 닫힌 작업을 정리하세요.');
+      this.store.sessions.push(session);
+    });
+    this.bindings.set(id, term);
+    return session;
+  }
+
+  // /resume 목록과 같은 지난 대화. 지금 VS Code 터미널에서 돌고 있으면 그 터미널 ID를 붙인다.
+  recent(query) {
+    this.sync();
+    const list = this.records.list({ limit: 40, query });
+    const where = new Map();
+    for (const [term, live] of this.liveAgents()) where.set(live.sessionId, this.idFor(term));
+    for (const s of this.store.sessions) if (s.resumeOf && this.bindings.has(s.id) && !where.has(s.resumeOf)) where.set(s.resumeOf, s.id);
+    const running = new Set(this.records.liveClaude().map(s => s.sessionId));
+    return list.map(h => ({ ...h, terminalId: where.get(h.id) || '', runningElsewhere: !where.has(h.id) && running.has(h.id) }));
+  }
+
+  resume(data) {
+    const provider = data.provider === 'codex' ? 'codex' : 'claude';
+    if (!SESSION_ID.test(data.sessionId || '')) throw new Error('이어서 열 대화를 다시 선택하세요.');
+    const found = this.recent().find(h => h.provider === provider && h.id === data.sessionId);
+    if (!found) throw new Error('대화 기록을 찾지 못했습니다. 목록을 새로고침하세요.');
+    if (found.terminalId) { this.select(found.terminalId); return { switched: true, id: found.terminalId }; }
+    if (found.runningElsewhere) throw new Error('이 대화는 VS Code 밖의 터미널에서 실행 중입니다. 그쪽을 닫은 뒤 이어서 여세요.');
+    const agent = this.store.agents.find(a => a.id === provider);
+    if (!agent) throw new Error(`에이전트 관리에서 ${provider === 'codex' ? 'Codex' : 'Claude'}를 다시 추가하세요.`);
+    const command = provider === 'codex' ? `${agent.command} resume ${found.id}` : `${agent.command} --resume ${found.id}`;
+    const session = this.create({ agentId: agent.id, title: oneLine(data.title || found.title), cwd: found.cwd }, { command, resumeOf: found.id });
+    return { switched: false, id: session.id };
   }
 
   select(id) {
@@ -269,6 +393,16 @@ class AgentWorkspace {
       '현재 파일과 변경 사항을 확인하고, 완료한 일과 남은 일을 구분해서 이어서 진행해 주세요.'
     ].join('\n');
   }
+}
+
+// 셸 통합이 켜진 터미널은 현재 폴더를 알려 준다
+function cwdOf(term) {
+  try { return term.shellIntegration?.cwd?.fsPath || ''; } catch (_) { return ''; }
+}
+
+function oneLine(text) {
+  const t = String(text || '').replace(/\s+/g, ' ').trim();
+  return t.length > 80 ? t.slice(0, 79) + '…' : t;
 }
 
 module.exports = { AgentWorkspace, DEFAULT_AGENTS };

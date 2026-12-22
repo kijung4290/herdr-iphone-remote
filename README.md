@@ -7,7 +7,8 @@
 - **PC 화면 보기·터치 클릭**: 모니터 1·2 전환, 확대, 길게 눌러 우클릭·더블클릭, 두 점 터치로 일부 선택·복사
 - **💬 채팅 보기**: 고른 작업의 터미널 내용을 사진이 아닌 글자로 휴대폰 폭에 맞춰 보기 (끊긴 문장 잇기, 옆 대시보드 접기), 길게 눌러 복사 ([자세히](docs/작업실_기능.md#-채팅-보기))
 - **VS Code 터미널 입력**: 열린 터미널 선택, 자주 쓰는 명령 버튼(`/resume`, `/model` 등), 키패드·빠른 키(Enter·방향키·Ctrl+C·마우스 휠)
-- **AI 작업실**: 클로드·코덱스·안티그래비티·OpenCode 실행, 작업별 세션·메모, 다른 에이전트로 이어 맡기기 ([자세히](docs/작업실_기능.md))
+- **AI 작업실**: 클로드·코덱스·안티그래비티·OpenCode 실행, 작업별 세션·메모, 다른 에이전트로 이어 맡기기, 이전 Claude·Codex 대화 이어서 열기 ([자세히](docs/작업실_기능.md))
+- **열려 있는 터미널 함께 보기**: PC의 VS Code 터미널을 작업실에서 바로 선택. Herdr를 쓰면 Herdr 터미널도 함께 표시
 - **작업 완료 알림**: 에이전트가 끝나거나 입력을 기다리면 아이폰 푸시 알림
 - **PC 관리**: 모든 창 최소화, 보안 경고창 닫기, 다시 시작·종료
 - **자동 시작**: 로그인하면 Tailscale 연결을 기다렸다가 알아서 켜짐
@@ -89,10 +90,14 @@ notify = ["node", "C:/Users/<사용자>/AppData/Local/vscode-remote/notify-hook.
 | `extension/` | `extension.js` | 확장 본체, 7788 서버, 상태 표시줄, 명령 |
 | | `mobile-page.js` | 아이폰 화면(HTML) |
 | | `agent-workspace.js`, `workspace-ui.*` | 에이전트·작업 세션 관리 |
+| | `agent-sessions.js` | 이전 대화 목록, 실행 중인 Claude 찾기 |
+| | `herdr-terminals.js` | (Herdr가 있을 때) Herdr 터미널 목록·화면·입력 |
+| | `remote-guard.js` | 요청이 내 PC·Tailscale 주소에서 왔는지 검사 |
 | | `terminal-mirror.js` | 채팅 보기: 터미널 출력을 글자 화면으로 복원 |
 | `remote/` | `auto-start-remote.ps1` | Tailscale 연결 대기 → VS Code 실행 → `tailscale serve --bg 7788` → 주소 저장 |
 | | `standalone-server.js` | VS Code가 꺼져 있을 때 대신 7788을 여는 폴백 서버 |
 | | `pc-control.ps1` | 화면 캡처, 마우스·키 입력 |
+| | `press-no-admin.ps1` | 보안 경고창의 '아니오' 누르기 |
 | | `notify-hook.js` | 에이전트 알림 훅 |
 | `admin/` | `install-admin-remote.ps1` 외 | (선택) 관리자 권한 입력 도우미 설치 |
 
@@ -123,6 +128,11 @@ Get-Content "$env:LOCALAPPDATA\vscode-remote\auto-start.log" -Tail 30
 - Windows 전용입니다. 화면 캡처·입력은 PowerShell과 `user32.dll`로 처리합니다.
 - 이 도구는 PC를 원격으로 조작합니다. Tailscale 계정 보안(2단계 인증)을 꼭 켜 두세요. 같은 tailnet에 들어온 기기는 모두 접속할 수 있습니다.
 - 개인 작업용으로 만든 도구라 환경에 따라 손볼 곳이 있을 수 있습니다.
+
+## 업데이트
+새 버전을 받아 `install.bat`을 다시 실행하고 VS Code를 껐다 켭니다. 저장한 작업·메모는 그대로 남습니다.
+
+**2026-12-22 보안 수정:** 이전 버전은 악성 웹페이지가 주소를 위장해(DNS 리바인딩) 원격 서버에 요청을 보낼 수 있었습니다. 꼭 업데이트하세요. 관리자 도우미를 설치했다면 `admin\install-admin-remote.ps1`도 다시 실행합니다.
 
 ## 라이선스
 [MIT](LICENSE)

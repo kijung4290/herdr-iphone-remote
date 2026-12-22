@@ -8,19 +8,44 @@ const { exec, execFile, spawn } = require('child_process');
 const { AgentWorkspace } = require('./agent-workspace');
 const { getIphoneWebAppHtml } = require('./mobile-page');
 const { TerminalMirror } = require('./terminal-mirror');
+const { HerdrTerminals } = require('./herdr-terminals');
+const { isAllowedRequest } = require('./remote-guard');
 const workspace = new AgentWorkspace(vscode, path.join(process.env.LOCALAPPDATA || __dirname, 'vscode-remote', 'agent-workspace.json'));
 const terminalMirror = new TerminalMirror(vscode, (msg) => logAction(msg));
+const herdr = new HerdrTerminals();
+
+// Herdr 터미널에 해당 Claude 대화가 떠 있으면 그 터미널 ID를 붙인다 (대화 ID → Herdr 터미널 ID)
+async function herdrChats() {
+  const items = (await herdr.list()).filter(t => t.pid);
+  const live = workspace.records.liveByShell(items.map(t => t.pid));
+  return new Map(items.filter(t => live.has(t.pid)).map(t => [live.get(t.pid).sessionId, t.id]));
+}
 
 // 원격 접속은 Tailscale(내 계정 기기 전용)로만 연다. 리모컨 서버는 이 PC 안(127.0.0.1)에서만 듣는다.
 const TAILSCALE_EXE = 'C:\\Program Files\\Tailscale\\tailscale.exe';
 const STATE_FILE = path.join(process.env.LOCALAPPDATA || '', 'vscode-remote', 'state.json');
 const REMOTE_PORT = 7788;
 const PC_CONTROL_PS1 = path.join(process.env.LOCALAPPDATA || '', 'vscode-remote', 'pc-control.ps1');
+const HANDOFF_FILE = path.join(path.dirname(PC_CONTROL_PS1), 'standalone-handoff');
 
 // 아이폰 푸시 알림: VAPID 키와 구독(아이폰마다 1개)을 이 파일에 보관한다
 const PUSH_FILE = path.join(process.env.LOCALAPPDATA || '', 'vscode-remote', 'push.json');
 let webpush = null;
 try { webpush = require('web-push'); } catch (e) {}
+let qrcode = null;
+try { qrcode = require('qrcode-generator'); } catch (e) {}
+
+function makeLocalQrSvg(url) {
+  if (!url || !qrcode) return '';
+  try {
+    const qr = qrcode(0, 'M');
+    qr.addData(url);
+    qr.make();
+    return qr.createSvgTag({ scalable: true, margin: 0 });
+  } catch (e) {
+    return '';
+  }
+}
 // 구독 요청은 Tailscale 주소(https://<기기>.<tailnet>.ts.net)에서 연 페이지에서만 받는다
 const TAILNET_ORIGIN_RE = /^https:\/\/[a-z0-9-]+\.[a-z0-9-]+\.ts\.net$/i;
 
@@ -180,11 +205,11 @@ function sendSpecialKeyToTerminal(key, target) {
   }
 }
 
-function runPcControl(argsString) {
+function runPcControl(args) {
   return new Promise((resolve) => {
-    exec(
-      `powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "${PC_CONTROL_PS1}" ${argsString}`,
-      { maxBuffer: 15 * 1024 * 1024 },
+    execFile(
+      'powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', PC_CONTROL_PS1, ...args],
+      { maxBuffer: 15 * 1024 * 1024, timeout: 15000, windowsHide: true },
       (err, stdout) => {
         if (err || !stdout) resolve(null);
         else resolve(stdout.trim());
@@ -197,20 +222,26 @@ function runPcControl(argsString) {
 // 그래서 pc-control.ps1을 '-Cmd serve'로 계속 띄워 두고 한 줄(JSON)씩 명령을 보낸다.
 // 화면 캡처와 마우스·키 입력은 서로 기다리지 않도록 일꾼을 따로 둔다.
 const pcWorkers = {};
-let pcWorkerUnsupported = false; // serve를 모르는 옛 스크립트면 매번 8초씩 기다리지 않는다
+let pcWorkerRetryAt = 0; // 부팅·Herdr 동시 실행 직후 초기화가 늦어도 영구 비활성화하지 않고 잠시 후 재시도한다
+const PC_WORKER_START_TIMEOUT_MS = 15000;
+const PC_WORKER_RETRY_COOLDOWN_MS = 30000;
 
 function getPcWorker(kind) {
   const old = pcWorkers[kind];
   if (old && !old.dead) return old;
-  const w = { queue: [], current: null, buf: '', ready: false, dead: false, proc: null };
+  const w = { queue: [], current: null, buf: '', ready: false, dead: false, proc: null, startTimer: null };
   pcWorkers[kind] = w;
   const fail = () => {
     if (w.dead) return;
     w.dead = true;
+    if (w.startTimer) { clearTimeout(w.startTimer); w.startTimer = null; }
     // 한 번도 준비되지 못한 일꾼은 undefined를 돌려줘 예전 방식으로 넘기고,
     // 일하다 멈춘 일꾼은 null(실패)로 끝낸다. 키 입력이 두 번 들어가면 안 되므로.
     const result = w.ready ? null : undefined;
-    if (!w.ready) pcWorkerUnsupported = true;
+    if (!w.ready) {
+      pcWorkerRetryAt = Date.now() + PC_WORKER_RETRY_COOLDOWN_MS;
+      logAction(`pc worker(${kind}) startup failed; fallback for ${PC_WORKER_RETRY_COOLDOWN_MS / 1000}s`);
+    }
     if (w.current) { clearTimeout(w.current.timer); w.current.resolve(result); }
     w.queue.forEach((job) => job.resolve(result));
     w.queue = [];
@@ -233,7 +264,10 @@ function getPcWorker(kind) {
       const line = w.buf.slice(0, i).replace(/\r$/, '');
       w.buf = w.buf.slice(i + 1);
       if (!w.ready) {
-        if (line === 'READY') w.ready = true;
+        if (line === 'READY') {
+          w.ready = true;
+          if (w.startTimer) { clearTimeout(w.startTimer); w.startTimer = null; }
+        }
       } else if (w.current) {
         const job = w.current;
         w.current = null;
@@ -246,8 +280,8 @@ function getPcWorker(kind) {
   w.proc.stdin.on('error', () => {});
   w.proc.on('error', fail);
   w.proc.on('exit', fail);
-  // 예전 pc-control.ps1처럼 serve를 모르면 READY가 안 오므로 한 번씩 실행하는 방식으로 넘어간다
-  setTimeout(() => { if (!w.ready) { try { w.proc.kill(); } catch (e) {} fail(); } }, 8000);
+  // 부팅 직후 CPU 부하(Herdr 등 동시 실행)를 감안해 15초 대기 후 실패 시 일시적으로 단발 실행으로 넘긴다
+  w.startTimer = setTimeout(() => { if (!w.ready) { try { w.proc.kill(); } catch (e) {} fail(); } }, PC_WORKER_START_TIMEOUT_MS);
   return w;
 }
 
@@ -256,7 +290,7 @@ function pumpPcWorker(w) {
   const job = w.queue.shift();
   w.current = job;
   // 창이 멈춰 SendKeys 등이 끝나지 않으면 일꾼을 버리고 다음 요청 때 새로 띄운다
-  job.timer = setTimeout(() => { try { w.proc.kill(); } catch (e) {} }, 15000);
+  job.timer = setTimeout(() => { try { w.proc.kill(); } catch (e) {} }, jobTimeout(job.req, 15000));
   w.proc.stdin.write(JSON.stringify(job.req) + '\n');
 }
 
@@ -273,11 +307,20 @@ function agentFail() {
   agent.current = null;
   agent.queue = [];
   agent.ready = false;
+  agent.buf = '';
   if (agent.sock) { try { agent.sock.destroy(); } catch (e) {} }
   agent.sock = null;
   agent.retryAt = Date.now() + 1500;
   // 도우미가 일을 받은 뒤 끊겼으면 결과를 모르니 null, 아직 안 보낸 것은 일반 일꾼으로 넘긴다
-  pending.forEach((job) => job.resolve(job.sent ? null : undefined));
+  pending.forEach((job) => {
+    clearTimeout(job.timer);
+    job.resolve(job.sent ? null : undefined);
+  });
+}
+
+// 글자 입력은 한 글자에 0.05~0.1초가 걸리므로 길이만큼 더 기다린다 (중간에 끊기면 글이 잘린다)
+function jobTimeout(req, base) {
+  return req.cmd === 'typetext' ? base + String(req.key || '').length * 150 : base;
 }
 
 function agentPump() {
@@ -285,7 +328,7 @@ function agentPump() {
   const job = agent.queue.shift();
   agent.current = job;
   job.sent = true;
-  job.timer = setTimeout(agentFail, 4000);
+  job.timer = setTimeout(agentFail, jobTimeout(job.req, 4000));
   agent.sock.write(JSON.stringify(job.req) + '\n');
 }
 
@@ -300,6 +343,7 @@ function agentConnect() {
   sock.setTimeout(3500, () => { if (agent.sock === sock && !agent.ready) agentFail(); });
   sock.on('connect', () => sock.write(token + '\n'));
   sock.on('data', (chunk) => {
+    if (agent.sock !== sock) return;
     agent.buf += chunk;
     let i;
     while ((i = agent.buf.indexOf('\n')) >= 0) {
@@ -343,7 +387,7 @@ async function pcCommand(req, kind = 'input') {
 
 function pcWorkerCommand(req, kind) {
   return new Promise((resolve) => {
-    if (pcWorkerUnsupported) { resolve(undefined); return; }
+    if (Date.now() < pcWorkerRetryAt) { resolve(undefined); return; }
     const w = getPcWorker(kind);
     if (w.dead) { resolve(undefined); return; }
     w.queue.push({ req, resolve });
@@ -351,11 +395,10 @@ function pcWorkerCommand(req, kind) {
   }).then((out) => {
     if (out !== undefined) return out;
     // 일꾼을 띄우지 못했으면 예전 방식(매번 실행)으로 처리한다
-    const q = (v) => `"${String(v == null ? '' : v).replace(/"/g, '')}"`;
-    return runPcControl(
-      `-Cmd ${q(req.cmd)} -Mode ${q(req.mode || 'mon1')} -RelX ${Number(req.relX ?? 0.5)} ` +
-      `-RelY ${Number(req.relY ?? 0.5)} -ClickType ${q(req.clickType || 'left')} -KeyName ${q(req.key)}`
-    );
+    const args = ['-Cmd', req.cmd, '-Mode', req.mode || 'mon1', '-RelX', String(req.relX ?? 0.5),
+      '-RelY', String(req.relY ?? 0.5), '-ClickType', req.clickType || 'left'];
+    if (req.key) args.push('-KeyName', req.key);
+    return runPcControl(args);
   });
 }
 
@@ -379,9 +422,10 @@ function logAction(line) {
 // 현재 클릭한 일반 윈도우 프로그램(카톡 비밀번호, 크롬, 메모장, 한글 등)에 한 글자씩 키보드 타이핑 + 엔터
 // (카카오톡 비밀번호 칸 등은 Ctrl+V 붙여넣기와 SendKeys 특수문자를 차단하므로 typetext로 실제 키 입력)
 async function typeIntoActiveWindow(text, pressEnter = true) {
-  await vscode.env.clipboard.writeText(text);
+  // 비밀번호가 PC 클립보드(기록)에 남지 않도록 글을 클립보드에 넣지 않는다
   const payload = (pressEnter ? '1:' : '0:') + String(text || '');
-  await pcCommand({ cmd: 'typetext', key: payload });
+  const out = await pcCommand({ cmd: 'typetext', key: payload });
+  if (!out || !out.startsWith('TYPED:')) throw new Error('PC 창 입력을 끝까지 확인하지 못했습니다. PC 화면을 확인한 뒤 다시 보내세요.');
 }
 
 function loadPushStore() {
@@ -578,14 +622,13 @@ function serveStatic(req, res) {
   return false;
 }
 
-function startMobileRemoteServer(port = REMOTE_PORT) {
+function startMobileRemoteServer(port = REMOTE_PORT, onPrimaryReady) {
   if (remoteServer) return;
 
   const server = http.createServer(async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     // Commands stay on this origin. Never accept requests from an unrelated web page.
-    const origin = req.headers.origin;
-    if ((origin && ![`http://${req.headers.host}`, `https://${req.headers.host}`, publicRemoteUrl].includes(origin)) || req.headers['sec-fetch-site'] === 'cross-site') {
+    if (!isAllowedRequest(req.headers)) {
       res.writeHead(403, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ ok: false, error: '다른 사이트에서 보낸 요청은 허용하지 않습니다.' }));
       return;
@@ -603,7 +646,9 @@ function startMobileRemoteServer(port = REMOTE_PORT) {
     }
 
     if (req.method === 'GET' && req.url === '/api/state') {
+      const herdrItems = await herdr.list();
       const state = workspace.state();
+      state.terminals = state.terminals.concat(herdrItems);
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
       res.end(JSON.stringify({ ...state, host: os.hostname(), isTerminalMaximized, workspaceAvailable: true }));
       return;
@@ -616,10 +661,20 @@ function startMobileRemoteServer(port = REMOTE_PORT) {
         if (data.action === 'saveAgent') result = workspace.saveAgent(data);
         else if (data.action === 'deleteAgent') workspace.deleteAgent(data.id);
         else if (data.action === 'createSession') result = workspace.create(data);
-        else if (data.action === 'selectSession') await workspace.select(data.id);
+        else if (data.action === 'selectSession') { if (!herdr.owns(data.id)) await workspace.select(data.id); }
         else if (data.action === 'updateSession') result = workspace.update(data.id, data);
         else if (data.action === 'forgetSession') workspace.forget(data.id);
         else if (data.action === 'handoff') result = { text: workspace.handoff(data.id) };
+        else if (data.action === 'adoptTerminal') result = workspace.adopt(data);
+        else if (data.action === 'recentChats') {
+          const inHerdr = await herdrChats();
+          result = workspace.recent(typeof data.query === 'string' ? data.query.slice(0, 100) : '')
+            .map(h => !h.terminalId && inHerdr.has(h.id) ? { ...h, terminalId: inHerdr.get(h.id), runningElsewhere: false } : h);
+        }
+        else if (data.action === 'resumeChat') {
+          const openId = (await herdrChats()).get(data.sessionId);
+          result = openId ? { switched: true, id: openId } : workspace.resume(data);
+        }
         else throw new Error('지원하지 않는 작업입니다.');
         if (activeProvider) activeProvider.refresh();
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -636,10 +691,11 @@ function startMobileRemoteServer(port = REMOTE_PORT) {
       const urlObj = new URL(req.url, 'http://localhost');
       let body;
       try {
-        const term = workspace.resolve(urlObj.searchParams.get('id') || '');
-        body = { ok: true, ...terminalMirror.snapshot(term, urlObj.searchParams.get('since')) };
+        const id = urlObj.searchParams.get('id') || '';
+        const since = urlObj.searchParams.get('since');
+        body = { ok: true, ...(herdr.owns(id) ? await herdr.snapshot(id, since) : terminalMirror.snapshot(workspace.resolve(id), since)) };
       } catch (e) {
-        body = { ok: false, available: terminalMirror.available, reason: terminalMirror.reason, error: e.message };
+        body = { ok: false, available: herdr.owns(urlObj.searchParams.get('id')) || terminalMirror.available, reason: terminalMirror.reason, error: e.message };
       }
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
       res.end(JSON.stringify(body));
@@ -649,7 +705,8 @@ function startMobileRemoteServer(port = REMOTE_PORT) {
     if (req.method === 'GET' && req.url.startsWith('/api/screenshot')) {
       const urlObj = new URL(req.url, 'http://localhost');
       const mode = urlObj.searchParams.get('mode') || 'term1';
-      const b64 = await pcCommand({ cmd: 'capture', mode }, 'capture');
+      const b64 = ['mon1', 'mon2', 'term1', 'term2'].includes(mode)
+        ? await pcCommand({ cmd: 'capture', mode }, 'capture') : null;
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ image: b64 ? `data:image/jpeg;base64,${b64}` : null }));
       return;
@@ -660,7 +717,7 @@ function startMobileRemoteServer(port = REMOTE_PORT) {
           const data = await readJsonBody(req);
           let result = null;
           if (data.action === 'closeAllWindows') {
-            const out = await runPcControl('-Cmd closewindows');
+            const out = await runPcControl(['-Cmd', 'closewindows']);
             const m = out && out.match(/CLOSED:(\d+)/);
             result = { closed: m ? Number(m[1]) : null };
           } else if (data.action === 'powerOff' || data.action === 'powerRestart') {
@@ -681,6 +738,13 @@ function startMobileRemoteServer(port = REMOTE_PORT) {
             }
             await vscode.commands.executeCommand('workbench.action.toggleMaximizedPanel');
             isTerminalMaximized = !isTerminalMaximized;
+          } else if (herdr.owns(data.terminalId) && ['sendPrompt', 'key', 'scroll'].includes(data.action)) {
+            if (data.action === 'key') await herdr.key(data.terminalId, data.key);
+            else if (data.action === 'scroll') await herdr.scroll(data.terminalId, data.direction);
+            else {
+              if (typeof data.text !== 'string' || !data.text.trim()) throw new Error('보낼 내용을 입력하세요.');
+              await herdr.send(data.terminalId, data.text);
+            }
           } else if (data.action === 'sendPrompt') {
             let term = data.terminalId ? workspace.resolve(data.terminalId) : vscode.window.activeTerminal;
             if (!term) term = vscode.window.createTerminal({ name: '💻 기본 터미널' });
@@ -691,17 +755,25 @@ function startMobileRemoteServer(port = REMOTE_PORT) {
           } else if (data.action === 'typePcWindow') {
             await typeIntoActiveWindow(data.text, true);
           } else if (data.action === 'mouseClick') {
+            const mode = data.mode || 'mon1';
+            const relX = Number(data.relX);
+            const relY = Number(data.relY);
+            const clickType = ['left', 'right', 'double', 'shift'].includes(data.clickType) ? data.clickType : 'left';
+            if (!['mon1', 'mon2', 'term1', 'term2'].includes(mode) ||
+                ![relX, relY].every(value => Number.isFinite(value) && value >= 0 && value <= 1)) {
+              throw new Error('클릭할 화면 또는 좌표가 올바르지 않습니다.');
+            }
             const t0 = Date.now();
             const out = await pcCommand({
               cmd: 'click',
-              mode: data.mode || 'mon1',
-              relX: Number(data.relX),
-              relY: Number(data.relY),
-              clickType: data.clickType || 'left'
+              mode,
+              relX,
+              relY,
+              clickType
             });
             const blocked = out && out.match(/^BLOCKED:(.*)$/);
             result = { clicked: !!(out && out.startsWith('CLICKED:')), blockedBy: blocked ? blocked[1] : null };
-            logAction(`click ${data.clickType || 'left'} ${data.mode} ${Number(data.relX).toFixed(3)},${Number(data.relY).toFixed(3)} -> ${out} (${Date.now() - t0}ms)`);
+            logAction(`click ${clickType} ${mode} ${relX.toFixed(3)},${relY.toFixed(3)} -> ${out} (${Date.now() - t0}ms)`);
           } else if (data.action === 'mouseDrag') {
             const mode = data.mode || 'mon1';
             const coordinates = [data.relX1, data.relY1, data.relX2, data.relY2];
@@ -725,24 +797,13 @@ function startMobileRemoteServer(port = REMOTE_PORT) {
             }
             logAction(`drag ${mode} ${data.relX1.toFixed(3)},${data.relY1.toFixed(3)}->${endSpec} -> ${out}`);
           } else if (data.action === 'pressNo') {
-            const out = await pcCommand({ cmd: 'pressno' });
-            const m = out && out.match(/^NO:(\w+)/);
-            result = { status: m ? m[1] : null };
+            const out = await pcCommand({ cmd: 'pressno' }, 'dialog');
+            result = { status: out?.match(/^NO:(done|none|setup|blocked)$/)?.[1] || null };
+            logAction(`pressNo -> ${result.status || 'error'}`);
           } else if (data.action === 'unlockClick') {
-            // 1) Start/restart the elevated input agent task
-            await new Promise((resolve) => {
-              exec('schtasks.exe /run /tn "VSCodeRemote-InputAgent"', () => resolve());
-            });
-            // 2) Reset cached socket/workers so next tap reconnects fresh
-            if (agent.sock) { try { agent.sock.destroy(); } catch (e) {} }
-            agent.sock = null;
-            agent.ready = false;
-            agent.retryAt = 0;
-            // 3) Run unlockclick via agent or worker to kill TEWeb* and grab focus
-            const out = await pcCommand({ cmd: 'unlockclick' });
-            const m = out && out.match(/UNLOCKED:(\d+)/);
-            result = { unlocked: true, killed: m ? Number(m[1]) : 0 };
-            logAction(`unlockClick -> ${out || 'OK'}`);
+            const out = await pcCommand({ cmd: 'unlockclick' }, 'dialog');
+            result = { unlocked: out === 'UNLOCKED:0' };
+            logAction(`unlockClick -> ${out || 'error'}`);
           } else if (data.action === 'winKey') {
             const name = ['showdesktop', 'minimizeall', 'peek'].includes(data.name) ? data.name : 'showdesktop';
             const out = await pcCommand({ cmd: 'winkey', key: name });
@@ -756,14 +817,14 @@ function startMobileRemoteServer(port = REMOTE_PORT) {
             const clip = await vscode.env.clipboard.readText();
             result = { text: clip || '' };
           } else if (data.action === 'pcPaste') {
-            if (typeof data.text === 'string' && data.text.length > 0) {
+            if (!data.typeMode && typeof data.text === 'string' && data.text.length > 0) {
               await vscode.env.clipboard.writeText(data.text);
             }
             if (data.typeMode) {
               const txt = (typeof data.text === 'string' && data.text.length > 0)
                 ? data.text
                 : (await vscode.env.clipboard.readText());
-              await pcCommand({ cmd: 'typetext', key: '0:' + String(txt || '') });
+              await typeIntoActiveWindow(txt, false);
             } else {
               await pcCommand({ cmd: 'sendkey', key: '^v' });
             }
@@ -792,27 +853,62 @@ function startMobileRemoteServer(port = REMOTE_PORT) {
     res.end(getIphoneWebAppHtml());
   });
 
-  server.on('error', () => {});
-  server.listen(port, '127.0.0.1', () => {
+  let handoffAttempts = 0;
+  server.on('error', (error) => {
+    if (error.code !== 'EADDRINUSE' || port !== REMOTE_PORT || handoffAttempts >= 12) return;
+    let handoffState = '';
+    try { handoffState = fs.readFileSync(HANDOFF_FILE, 'utf8').trim(); } catch (_) {}
+    if (handoffAttempts === 0) {
+      if (handoffState !== 'standalone') {
+        logAction('remote port 7788 already owned by another VS Code window; skipping duplicate startup');
+        return;
+      }
+      try { fs.writeFileSync(HANDOFF_FILE, 'vscode', 'utf8'); } catch (_) { return; }
+    } else if (handoffState && handoffState !== 'vscode') {
+      return;
+    }
+    handoffAttempts++;
+    setTimeout(() => server.listen(port, '127.0.0.1'), 250);
+  });
+  server.once('listening', () => {
     remoteServer = server;
     // 첫 탭부터 바로 반응하도록 일꾼을 미리 띄워 둔다
     getPcWorker('capture');
     getPcWorker('input');
+    if (typeof onPrimaryReady === 'function') onPrimaryReady();
   });
+  server.listen(port, '127.0.0.1');
 }
 
-function startAllTunnelsAuto() {
-  readRemoteState();
-  updateRemoteBar();
-  startMobileRemoteServer(REMOTE_PORT);
+let bootUiTimer = null;
+
+// VS Code 안에서는 새 VS Code 창을 띄우지 않도록 -TailscaleOnly 모드로만 동기화한다
+function runTailscaleSync(done) {
   const psScript = path.join(process.env.LOCALAPPDATA || '', 'vscode-remote', 'auto-start-remote.ps1');
-  if (fs.existsSync(psScript)) {
-    exec(`powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "${psScript}"`, () => {
+  if (!fs.existsSync(psScript)) {
+    if (typeof done === 'function') done();
+    return;
+  }
+  execFile(
+    'powershell.exe',
+    ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', psScript, '-TailscaleOnly'],
+    { windowsHide: true, timeout: 45000 },
+    () => {
       readRemoteState();
       updateRemoteBar();
       if (activeProvider) activeProvider.refresh();
-    });
-  }
+      if (typeof done === 'function') done();
+    }
+  );
+}
+
+function startAllTunnelsAuto(onPrimaryReady) {
+  readRemoteState();
+  updateRemoteBar();
+  startMobileRemoteServer(REMOTE_PORT, () => {
+    runTailscaleSync();
+    if (typeof onPrimaryReady === 'function') onPrimaryReady();
+  });
 }
 
 // VS Code는 확장 목록(package.json)을 캐시해 두고 확장 호스트만 재시작할 때는 다시 읽지 않는다.
@@ -840,6 +936,9 @@ function activate(context) {
   context.subscriptions.push(vscode.window.onDidCloseTerminal(term => {
     try { workspace.closed(term); } catch (e) { logAction(`workspace close: ${e.message}`); }
   }));
+  // 터미널 ID는 셸 pid로 정하므로 미리 받아 둔다 (첫 목록 요청에서 빠지지 않게)
+  vscode.window.terminals.forEach(t => workspace.pidOf(t));
+  context.subscriptions.push(vscode.window.onDidOpenTerminal(t => workspace.pidOf(t)));
   // 채팅 보기가 어떤 이유로 실패해도 원격 서버는 반드시 뜨게 한다
   try {
     if (!terminalMirror.start(context.subscriptions)) {
@@ -847,7 +946,20 @@ function activate(context) {
       if (terminalMirror.reason === 'proposal') reloadForStaleManifest();
     }
   } catch (e) { logAction(`terminal mirror error: ${e.message}`); }
-  startAllTunnelsAuto();
+  // 7788 포트를 확보한 주 창에서만 자동 터미널·사이드바·부팅 안내를 수행한다 (보조 창 중복 방지)
+  startAllTunnelsAuto(() => {
+    bootUiTimer = setTimeout(() => {
+      bootUiTimer = null;
+      if (vscode.window.terminals.length === 0) {
+        const term = vscode.window.createTerminal({ name: '💻 기본 터미널' });
+        term.show(false);
+      } else if (vscode.window.activeTerminal) {
+        vscode.window.activeTerminal.show(false);
+      }
+      vscode.commands.executeCommand('workbench.view.extension.ai-terminal-studio-sidebar');
+      vscode.window.showInformationMessage('🟢 부팅 자동 실행: 아이폰 리모컨(듀얼 모니터 & 마우스 터치 제어)이 자동으로 켜졌습니다!');
+    }, 1500);
+  });
 
   try {
     fs.watchFile(__filename, { interval: 2000 }, (curr, prev) => {
@@ -857,17 +969,6 @@ function activate(context) {
       }
     });
   } catch (e) {}
-
-  setTimeout(() => {
-    if (vscode.window.terminals.length === 0) {
-      const term = vscode.window.createTerminal({ name: '💻 기본 터미널' });
-      term.show(false);
-    } else if (vscode.window.activeTerminal) {
-      vscode.window.activeTerminal.show(false);
-    }
-    vscode.commands.executeCommand('workbench.view.extension.ai-terminal-studio-sidebar');
-    vscode.window.showInformationMessage('🟢 부팅 자동 실행: 아이폰 리모컨(듀얼 모니터 & 마우스 터치 제어)이 자동으로 켜졌습니다!');
-  }, 1500);
 
   const provider = new AiStudioViewProvider(context.extensionUri);
   activeProvider = provider;
@@ -884,11 +985,7 @@ function activate(context) {
 
   context.subscriptions.push(
     vscode.commands.registerCommand('aiTerminalStudio.toggleRemote', async () => {
-      const psScript = path.join(process.env.LOCALAPPDATA || '', 'vscode-remote', 'auto-start-remote.ps1');
-      exec(`powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "${psScript}"`, () => {
-        readRemoteState();
-        updateRemoteBar();
-        if (activeProvider) activeProvider.refresh();
+      runTailscaleSync(() => {
         vscode.window.showInformationMessage(publicRemoteUrl
           ? `아이폰 원격 주소(Tailscale 전용): ${publicRemoteUrl}`
           : 'Tailscale 주소를 가져오지 못했습니다. 작업 표시줄의 Tailscale이 로그인·연결 상태인지 확인하세요.');
@@ -955,6 +1052,11 @@ class AiStudioViewProvider {
 
   resolveWebviewView(webviewView) {
     this._views.push(webviewView);
+    if (typeof webviewView.onDidDispose === 'function') {
+      webviewView.onDidDispose(() => {
+        this._views = this._views.filter(v => v !== webviewView);
+      });
+    }
     webviewView.webview.options = { enableScripts: true };
     webviewView.webview.html = this._getHtmlForWebview();
 
@@ -973,9 +1075,7 @@ class AiStudioViewProvider {
 
   _getHtmlForWebview() {
     const fixedPortalUrl = getEasyFixedPortalUrl() || '';
-    const qrApiUrl = fixedPortalUrl
-      ? `https://api.qrserver.com/v1/create-qr-code/?size=240x240&margin=0&data=${encodeURIComponent(fixedPortalUrl)}`
-      : '';
+    const qrSvg = makeLocalQrSvg(fixedPortalUrl);
     const shownUrl = fixedPortalUrl ? fixedPortalUrl.replace('https://', '') : '';
     const chevron = '<svg class="chev" viewBox="0 0 8 13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 1.5 6.5 6.5l-5 5"/></svg>';
     const agentRows = workspace.store.agents.map(a => `
@@ -1030,7 +1130,7 @@ class AiStudioViewProvider {
 
     .connect { display: flex; gap: 12px; align-items: center; padding: 12px; }
     .qr { width: 76px; height: 76px; flex: none; border-radius: 10px; background: #fff; padding: 6px; box-shadow: 0 0 0 1px var(--sep); }
-    .qr img { width: 100%; height: 100%; display: block; image-rendering: pixelated; }
+    .qr img, .qr svg { width: 100%; height: 100%; display: block; image-rendering: pixelated; }
     .qr.empty { display: grid; place-items: center; color: var(--label-2); font-size: 11px; text-align: center; }
     .connect-text { min-width: 0; flex: 1; }
     .connect-label { color: var(--label-2); font-size: 11.5px; }
@@ -1066,8 +1166,8 @@ class AiStudioViewProvider {
     <div class="group-title">접속</div>
     <div class="card">
       <div class="connect">
-        ${qrApiUrl
-          ? `<div class="qr"><img src="${qrApiUrl}" alt="접속 주소 QR 코드" /></div>`
+        ${qrSvg
+          ? `<div class="qr" aria-label="접속 주소 QR 코드">${qrSvg}</div>`
           : '<div class="qr empty">QR<br>대기 중</div>'}
         <div class="connect-text">
           <div class="connect-label">아이폰 사파리 주소</div>
@@ -1099,7 +1199,9 @@ class AiStudioViewProvider {
 }
 
 function deactivate() {
-  if (remoteServer) remoteServer.close();
+  if (bootUiTimer) { clearTimeout(bootUiTimer); bootUiTimer = null; }
+  try { fs.unwatchFile(__filename); } catch (e) {}
+  if (remoteServer) { remoteServer.close(); remoteServer = null; }
   stopPcWorkers();
 }
 

@@ -847,7 +847,7 @@ function getIphoneWebAppHtml() {
         <span class="app-icon">
           <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>
         </span>
-        <span class="row-body"><span class="row-name">모든 창 닫기</span><span class="row-meta">VS Code 제외</span></span>
+        <span class="row-body"><span class="row-name">모든 창 닫기</span><span class="row-meta">VS Code·Herdr 제외</span></span>
       </button>
       <button class="row" onclick="openConfirmSheet('restart')">
         <span class="app-icon warning">
@@ -1603,7 +1603,7 @@ function getIphoneWebAppHtml() {
         var sessions = window.AgentWorkspaceUI ? (data.sessions || []) : [];
         var taskTerminals = new Set(sessions.filter(function (s) { return s.open; }).map(function (s) { return s.id; }));
         var others = (data.terminals || []).filter(function (t) { return !taskTerminals.has(t.id); });
-        el('otherTerminals').hidden = others.length === 0;
+        el('otherTerminals').hidden = others.length === 0 || !!window.AgentWorkspaceUI;
         others.forEach(function (t) {
           var btn = document.createElement('button');
           btn.className = 'chip' + ((window.AgentWorkspaceUI ? AgentWorkspaceUI.isSelected(t.id) : t.active) ? ' on' : '');
@@ -1636,6 +1636,7 @@ function getIphoneWebAppHtml() {
             el('placeholder').classList.add('hidden');
           } else {
             el('placeholderText').textContent = '화면을 가져오지 못했어요';
+            el('placeholder').classList.remove('hidden');
           }
         }
       } catch (e) {
@@ -1913,7 +1914,9 @@ function getIphoneWebAppHtml() {
 
     // 작업을 고르면 채팅 보기로 연다. 아직 채팅 보기를 쓸 수 없는 PC면 터미널 화면으로 연다.
     function showSelectedTerminal() {
-      setScreenMode(textState.available === false ? 'term1' : 'text', true);
+      // Herdr 터미널은 VS Code 채팅 보기 설정과 상관없이 글자로 읽을 수 있고, 터미널 화면(VS Code)에는 없다
+      var inHerdr = window.AgentWorkspaceUI && AgentWorkspaceUI.selectedTerminalId.indexOf('herdr:') === 0;
+      setScreenMode(textState.available === false && !inHerdr ? 'term1' : 'text', true);
     }
 
     // ---- 작업 알림 (웹 푸시) ----
@@ -1981,7 +1984,7 @@ function getIphoneWebAppHtml() {
     var CONFIRMS = {
       closeAll: {
         title: '모든 창을 닫을까요?',
-        body: '작업 표시줄에 떠 있는 창을 모두 닫아요. X 버튼을 누른 것과 같아서, 저장하지 않은 문서는 저장할지 묻는 창이 남아요. 원격이 끊기지 않도록 VS Code는 닫지 않아요.',
+        body: '작업 표시줄에 떠 있는 창을 모두 닫아요. X 버튼을 누른 것과 같아서, 저장하지 않은 문서는 저장할지 묻는 창이 남아요. 원격이 끊기지 않도록 VS Code와 Herdr는 닫지 않아요.',
         ok: '모든 창 닫기', cls: ''
       },
       restart: {
@@ -2021,7 +2024,7 @@ function getIphoneWebAppHtml() {
     var PRESS_NO_MSG = {
       done: "'아니오'를 눌렀어요",
       none: '열린 보안 경고창이 없어요',
-      setup: 'PC에서 한 번 설정이 필요해요 (install-press-no-task.ps1)',
+      setup: 'PC에서 보안창 처리 도우미를 확인해 주세요',
       blocked: '창이 닫히지 않았어요'
     };
     async function pressNo() {
@@ -2034,9 +2037,8 @@ function getIphoneWebAppHtml() {
     async function unlockClick() {
       showToast('클릭 잠금 해제 중…');
       var r = await postAction({ action: 'unlockClick' });
-      if (r && r.ok) {
-        var k = r.result && r.result.killed ? ' (보안창 ' + r.result.killed + '개 정리)' : '';
-        showToast('클릭 잠금을 풀었어요' + k);
+      if (r && r.result && r.result.unlocked) {
+        showToast('PC에서 입력할 창을 다시 선택했어요');
       } else {
         showToast('보내지 못했어요');
       }
