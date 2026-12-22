@@ -1,12 +1,13 @@
 /* 직접 조작: 화면 전체를 쓰는 실시간 조작 화면 */
-#live { position: fixed; left: 0; top: 0; width: 100%; height: 100dvh; z-index: 60; display: flex; flex-direction: column; background: #101114; color: #f2f3f5; touch-action: none; overscroll-behavior: none; -webkit-user-select: none; user-select: none; }
+#live { box-sizing: border-box; padding-top: env(safe-area-inset-top); position: fixed; left: 0; top: 0; width: 100%; height: 100dvh; z-index: 60; display: flex; flex-direction: column; background: #101114; color: #f2f3f5; touch-action: none; overscroll-behavior: none; -webkit-user-select: none; user-select: none; }
 #live[hidden] { display: none; }
 #liveStage { position: relative; flex: 1; min-height: 0; overflow: hidden; outline: none; touch-action: none; }
 #liveStage.mouse { cursor: default; }
 #liveCanvas { position: absolute; left: 0; top: 0; transform-origin: 0 0; -webkit-touch-callout: none; }
 #liveDotCursor { position: absolute; left: -9px; top: -9px; width: 18px; height: 18px; border: 3px solid #fff; border-radius: 50%; background: #0a84ff; box-shadow: 0 0 0 1px rgba(0,0,0,.35); pointer-events: none; }
 #liveStage.mouse #liveDotCursor { display: none; }
-#liveNotice { position: absolute; left: 50%; top: 16px; transform: translateX(-50%); max-width: calc(100% - 32px); padding: 10px 16px; border-radius: 12px; background: rgba(32,34,39,.94); font-size: 14px; line-height: 1.45; text-align: center; pointer-events: none; }
+/* 위쪽은 아이폰 노치·시계에 가리므로 가운데에 둔다 */
+#liveNotice { position: absolute; left: 16px; right: 16px; top: 50%; transform: translateY(-50%); width: fit-content; max-width: 420px; margin: 0 auto; padding: 14px 18px; border-radius: 14px; background: rgba(32,34,39,.94); font-size: 15px; line-height: 1.6; text-align: center; white-space: pre-line; word-break: keep-all; overflow-wrap: anywhere; pointer-events: none; }
 #liveNotice[hidden] { display: none; }
 /* 입력이 막힌 동안 계속 보이는 띠. 화면을 가리지 않게 단추 줄 위에 둔다. */
 #liveBarred { flex: none; padding: 10px 14px; background: #6b2f14; color: #fff; font-size: 13.5px; line-height: 1.5; }

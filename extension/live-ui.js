@@ -31,6 +31,7 @@
   function send(message) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(message)); }
   function notice(text, ms) {
     clearTimeout(noticeTimer);
+    helping = false;
     $('liveNotice').textContent = text;
     $('liveNotice').hidden = !text;
     if (text && ms) noticeTimer = setTimeout(() => notice(locked ? LOCKED : ''), ms);
@@ -347,6 +348,7 @@
   // ---------- 마우스·펜·터치 구분 ----------
   let lastMove = 0;
   stage.addEventListener('pointerdown', e => {
+    if (helping) { helping = false; notice(locked ? LOCKED : ''); }
     e.preventDefault();
     stage.classList.toggle('mouse', e.pointerType === 'mouse');
     try { stage.setPointerCapture(e.pointerId); } catch (_) {}
@@ -537,9 +539,11 @@
   $('liveFull').hidden = coarse || !root.requestFullscreen;
 
   function showPad() { $('livePad').textContent = pad ? '패드' : '누르기'; layout(); }
+  let helping = false; // 도움말이 떠 있으면 화면을 건드리는 순간 치운다
   function help() {
-    if (coarse) notice(pad ? '밀면 커서가 움직이고, 톡 치면 클릭합니다. 두 손가락: 스크롤·확대. 길게 누르기: 우클릭, 길게 누른 뒤 끌기: 드래그'
-      : '누르면 클릭, 밀면 화면 이동, 두 손가락: 스크롤·확대. 길게 누르기: 우클릭, 길게 누른 뒤 끌기: 드래그', 4500);
+    if (coarse) notice(pad ? '밀기: 커서 이동\n톡 치기: 클릭\n두 손가락: 스크롤·확대\n길게 누르기: 우클릭\n길게 누른 뒤 끌기: 드래그'
+      : '누르기: 클릭\n밀기: 화면 이동\n두 손가락: 스크롤·확대\n길게 누르기: 우클릭\n길게 누른 뒤 끌기: 드래그', 5000);
+    helping = coarse;
   }
 
   // 전체화면에서는 크롬·엣지가 Alt+Tab, Windows 키, Ctrl+W까지 넘겨준다

@@ -885,6 +885,11 @@ function startMobileRemoteServer(port = REMOTE_PORT, onPrimaryReady) {
             let out = await pcCommand({ cmd: 'unlockclick' }, 'dialog');
             // 일반 권한으로 안 풀리면 관리자 도우미가 TEWeb을 종료한다. 예전 도우미는 종료 없이 'blocked'만 돌려준다.
             if (out !== 'UNLOCKED:0') out = await pcCommand({ cmd: 'unlockclick' }, 'input') || out;
+            // 도우미가 막 다시 켜져 연결이 끊긴 동안(1.5초)에는 일반 권한 결과가 온다. 설치가 안 된 것으로 오해하지 않게 한 번 더 해 본다.
+            if (out === 'UNLOCKED:blocked') {
+              await new Promise(r => setTimeout(r, 1800));
+              out = await pcCommand({ cmd: 'unlockclick' }, 'input') || out;
+            }
             const state = /^UNLOCKED:(\w+)$/.exec(out || '')?.[1] || 'error';
             result = { unlocked: state === '0' || state === 'closed', state };
             logAction(`unlockClick -> ${out || 'error'}`);
