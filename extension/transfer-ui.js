@@ -264,6 +264,8 @@
     if (!list.length) { sendStatus('보낼 파일이 없습니다.', true); return; }
     if (sending) { sendStatus('앞의 전송이 끝난 뒤 다시 보내 주세요.', true); return; }
     sending = true;
+    window.transferBusy = true;
+    keepAwake('upload', true);
     $('tfUpload').disabled = $('tfUploadDir').disabled = true;
     const relay = $('tfRelay').checked;
     const total = list.reduce((n, i) => n + i.file.size, 0);
@@ -310,6 +312,8 @@
     bar.hidden = true;
     $('tfUpload').disabled = $('tfUploadDir').disabled = false;
     sending = false;
+    window.transferBusy = false;
+    keepAwake('upload', false);
     if (root === 'received') open('');
   }
 

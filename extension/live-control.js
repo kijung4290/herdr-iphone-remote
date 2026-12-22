@@ -107,7 +107,7 @@ function createLiveControl({ script, admin = null, log = () => {}, start = () =>
     s.release = () => { if (queue && s.barred) { queue.clear(); queue.push('mon1', 'x'); } };
     const onBarred = by => {
       s.barred = by;
-      if (by && queue) queue.push('mon1', 'h'); // 관리자 도우미로는 되는지 먼저 물어본다
+      if (by && queue) { s.proc.stdin.write('x\n'); queue.push('mon1', 'h'); } // 관리자 도우미로는 되는지 먼저 물어본다
       else { if (s.viaAdmin) { queue.clear(); queue.push('mon1', 'x'); s.viaAdmin = false; } show(by); }
     };
     session = s;

@@ -9,11 +9,14 @@ const { AgentWorkspace } = require('./agent-workspace');
 const { getIphoneWebAppHtml } = require('./mobile-page');
 const { TerminalMirror } = require('./terminal-mirror');
 const { HerdrTerminals } = require('./herdr-terminals');
-const { isAllowedRequest, setSecurityHeaders } = require('./remote-guard');
+const { isAllowedRequest, isLoopbackHost, setSecurityHeaders } = require('./remote-guard');
 const { createFileTransfer } = require('./file-transfer');
 const { Outbox, showToast } = require('./outbox');
 const { ReceiveDest } = require('./receive-dest');
 const { createLiveControl } = require('./live-control');
+const { PWA_MANIFEST, SERVICE_WORKER_JS, pageBuild, sendScreenshot } = require('./web-app');
+const { watchForFreePort } = require('./port-watch');
+const PAGE_BUILD = pageBuild();
 const workspace = new AgentWorkspace(vscode, path.join(process.env.LOCALAPPDATA || __dirname, 'vscode-remote', 'agent-workspace.json'));
 const terminalMirror = new TerminalMirror(vscode, (msg) => logAction(msg));
 const herdr = new HerdrTerminals();
@@ -35,6 +38,7 @@ let relayed = null; // 다른 기기가 올려 전달한 직후인지, 보낸 �
 const handleFileTransfer = createFileTransfer({
   outbox,
   receivedItems,
+  attachDir: path.join(process.env.LOCALAPPDATA || '', 'vscode-remote', 'attachments'),
   dest: receiveDest,
   onReceived: (count, d) => showToast(`파일 ${count}개를 받았습니다`, `${d.name}에 저장했습니다. 누르면 폴더가 열립니다.`, d.dir),
   onShare: from => { relayed = { from, until: Date.now() + 10000 }; },
@@ -458,12 +462,12 @@ function stopPcWorkers() {
   });
 }
 
-// 아이폰에서 누른 동작을 기록해 "클릭이 안 된다"를 PC 쪽에서 바로 확인할 수 있게 한다 (200KB 넘으면 새로 시작)
+// 아이폰에서 누른 동작을 기록해 "클릭이 안 된다"를 PC 쪽에서 바로 확인할 수 있게 한다 (200KB 넘으면 새 파일로)
 const ACTION_LOG = path.join(process.env.LOCALAPPDATA || '', 'vscode-remote', 'remote-actions.log');
 function logAction(line) {
   try {
     const st = fs.statSync(ACTION_LOG);
-    if (st.size > 200 * 1024) fs.writeFileSync(ACTION_LOG, '');
+    if (st.size > 200 * 1024) fs.renameSync(ACTION_LOG, ACTION_LOG.replace(/\.log$/, '.old.log')); // 지난 기록 하나는 남겨 문제를 되짚을 수 있게 한다
   } catch (e) {}
   try { fs.appendFileSync(ACTION_LOG, new Date().toISOString() + ' ' + line + '\n'); } catch (e) {}
 }
@@ -542,44 +546,14 @@ function clipText(s, n) {
   return s.length > n ? s.slice(0, n - 1) + '…' : s;
 }
 
-const PWA_MANIFEST = JSON.stringify({
-  name: '원격 제어',
-  short_name: '원격 제어',
-  start_url: '/',
-  scope: '/',
-  display: 'standalone',
-  background_color: '#000000',
-  theme_color: '#000000',
-  icons: [
-    { src: '/icon-180.png', sizes: '180x180', type: 'image/png' },
-    { src: '/icon-512.png', sizes: '512x512', type: 'image/png' }
-  ]
-});
-
-// iOS는 푸시를 받을 때마다 알림을 꼭 띄워야 한다(안 띄우면 구독이 끊긴다)
-const SERVICE_WORKER_JS = `
-self.addEventListener('install', () => self.skipWaiting());
-self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
-self.addEventListener('push', (e) => {
-  let d = {};
-  try { d = e.data ? e.data.json() : {}; } catch (err) { d = { body: e.data ? e.data.text() : '' }; }
-  e.waitUntil(self.registration.showNotification(d.title || '원격 제어', {
-    body: d.body || '',
-    tag: d.tag || undefined,
-    icon: '/icon-180.png',
-    badge: '/icon-180.png',
-    data: { url: d.url === '/#send' ? d.url : '/' }
-  }));
-});
-self.addEventListener('notificationclick', (e) => {
-  e.notification.close();
-  const url = (e.notification.data && e.notification.data.url) || '/';
-  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((wins) => {
-    for (const w of wins) { if ('focus' in w) { w.postMessage({ open: url }); return w.focus(); } }
-    return self.clients.openWindow(url);
-  }));
-});
-`;
+// 알림을 누르면 열 터미널. 작업 번호나 대화 번호가 정확히 맞을 때만 정하고, 폴더 이름으로 짐작하지 않는다.
+async function notifyTarget(data) {
+  try {
+    const own = workspace.openTerminalFor(data.sessionId, data.agentSession);
+    if (own || !data.agentSession) return own;
+    return (await herdrChats()).get(data.agentSession) || '';
+  } catch (e) { return ''; }
+}
 
 async function handlePushRoute(req, res) {
   const send = (code, obj) => {
@@ -621,14 +595,16 @@ async function handlePushRoute(req, res) {
 
   // 클로드·코덱스 훅(notify-hook.js)이 이 PC 안에서 보내는 요청. 브라우저 요청(Origin 있음)은 거부한다.
   if (req.method === 'POST' && req.url === '/api/notify') {
-    if (origin) { send(403, { ok: false }); return true; }
+    if (origin || !isLoopbackHost(req.headers)) { send(403, { ok: false }); return true; }
     try {
       const data = await readJsonBody(req);
       workspace.notify(data);
+      const target = await notifyTarget(data);
       const r = await sendPushToAll({
         title: clipText(data.title || '원격 제어', 60),
         body: clipText(data.body, 160),
-        tag: clipText(data.tag, 80) || undefined
+        tag: clipText(data.tag, 80) || undefined,
+        url: target ? '/#task=' + encodeURIComponent(target) : '/'
       });
       send(200, { ok: true, sent: r.sent });
     } catch (e) {
@@ -642,7 +618,7 @@ async function handlePushRoute(req, res) {
 
 function serveStatic(req, res) {
   if (req.method !== 'GET') return false;
-  if (['/workspace-ui.js', '/transfer-ui.js', '/live-ui.js', '/workspace-ui.css', '/live-ui.css'].includes(req.url)) {
+  if (['/page-kit.js', '/workspace-ui.js', '/transfer-ui.js', '/live-ui.js', '/workspace-ui.css', '/live-ui.css'].includes(req.url)) {
     try {
       const content = fs.readFileSync(path.join(__dirname, req.url.slice(1)));
       res.writeHead(200, { 'Content-Type': req.url.endsWith('.css') ? 'text/css; charset=utf-8' : 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store' });
@@ -674,10 +650,21 @@ function serveStatic(req, res) {
   return false;
 }
 
+let portWatch = null;
+
 function startMobileRemoteServer(port = REMOTE_PORT, onPrimaryReady) {
   if (remoteServer) return;
+  let tookOver = false; // 다른 창이 닫혀서 이어받았는지
 
-  const server = http.createServer(async (req, res) => {
+  // 요청 하나의 오류로 휴대폰이 끝없이 기다리지 않게 반드시 답한다
+  const server = http.createServer((req, res) => handle(req, res).catch(e => {
+    logAction(`request failed ${req.method} ${String(req.url).split('?')[0]}: ${e.message}`);
+    if (res.headersSent) { res.destroy(); return; }
+    res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify({ ok: false, error: 'PC에서 처리하지 못했습니다. 잠시 뒤 다시 시도해 주세요.' }));
+  }));
+
+  async function handle(req, res) {
     res.setHeader('Cache-Control', 'no-store');
     setSecurityHeaders(res);
     // Commands stay on this origin. Never accept requests from an unrelated web page.
@@ -704,7 +691,7 @@ function startMobileRemoteServer(port = REMOTE_PORT, onPrimaryReady) {
       const state = workspace.state();
       state.terminals = state.terminals.concat(herdrItems.map(t => ({ ...t, ...workspace.named(t.id, t.name) })));
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-      res.end(JSON.stringify({ ...state, host: os.hostname(), isTerminalMaximized, workspaceAvailable: true, outbox: (await outbox.ids()).length }));
+      res.end(JSON.stringify({ ...state, host: os.hostname(), isTerminalMaximized, workspaceAvailable: true, build: PAGE_BUILD, outbox: (await outbox.ids()).length }));
       return;
     }
 
@@ -776,8 +763,7 @@ function startMobileRemoteServer(port = REMOTE_PORT, onPrimaryReady) {
       const mode = urlObj.searchParams.get('mode') || 'term1';
       const b64 = ['mon1', 'mon2', 'term1', 'term2'].includes(mode)
         ? await pcCommand({ cmd: 'capture', mode }, 'capture') : null;
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ image: b64 ? `data:image/jpeg;base64,${b64}` : null }));
+      sendScreenshot(res, b64, urlObj.searchParams.get('tag'));
       return;
     }
 
@@ -941,25 +927,39 @@ function startMobileRemoteServer(port = REMOTE_PORT, onPrimaryReady) {
     }
 
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-    res.end(getIphoneWebAppHtml());
-  });
+    res.end(getIphoneWebAppHtml(PAGE_BUILD));
+  }
 
   server.on('upgrade', liveControl.upgrade);
   // 큰 파일을 올릴 때 기본 제한(5분)에 끊기지 않게 한다
   server.requestTimeout = 60 * 60 * 1000;
 
+  // 다른 VS Code 창이 원격을 맡고 있으면 기다렸다가, 그 창이 닫히면 이어받는다
+  const waitForTurn = () => {
+    if (portWatch) portWatch.stop();
+    portWatch = watchForFreePort(port, () => {
+      portWatch = null;
+      tookOver = true;
+      logAction('remote port 7788 is free; taking over from the closed window');
+      server.listen(port, '127.0.0.1');
+    });
+  };
+
   let handoffAttempts = 0;
   server.on('error', (error) => {
-    if (error.code !== 'EADDRINUSE' || port !== REMOTE_PORT || handoffAttempts >= 12) return;
+    if (error.code !== 'EADDRINUSE' || port !== REMOTE_PORT) return;
+    if (tookOver || handoffAttempts >= 12) { waitForTurn(); return; }
     let handoffState = '';
     try { handoffState = fs.readFileSync(HANDOFF_FILE, 'utf8').trim(); } catch (_) {}
     if (handoffAttempts === 0) {
       if (handoffState !== 'standalone') {
-        logAction('remote port 7788 already owned by another VS Code window; skipping duplicate startup');
+        logAction('remote port 7788 already owned by another VS Code window; waiting for it to close');
+        waitForTurn();
         return;
       }
       try { fs.writeFileSync(HANDOFF_FILE, 'vscode', 'utf8'); } catch (_) { return; }
     } else if (handoffState && handoffState !== 'vscode') {
+      waitForTurn();
       return;
     }
     handoffAttempts++;
@@ -974,7 +974,7 @@ function startMobileRemoteServer(port = REMOTE_PORT, onPrimaryReady) {
     // 첫 탭부터 바로 반응하도록 일꾼을 미리 띄워 둔다
     getPcWorker('capture');
     getPcWorker('input');
-    if (typeof onPrimaryReady === 'function') onPrimaryReady();
+    if (typeof onPrimaryReady === 'function') onPrimaryReady(tookOver);
   });
   server.listen(port, '127.0.0.1');
 }
@@ -1004,9 +1004,10 @@ function runTailscaleSync(done) {
 function startAllTunnelsAuto(onPrimaryReady) {
   readRemoteState();
   updateRemoteBar();
-  startMobileRemoteServer(REMOTE_PORT, () => {
+  startMobileRemoteServer(REMOTE_PORT, (tookOver) => {
     runTailscaleSync();
-    if (typeof onPrimaryReady === 'function') onPrimaryReady();
+    // 일하던 중에 이어받은 창에는 새 터미널이나 사이드바를 띄우지 않는다
+    if (!tookOver && typeof onPrimaryReady === 'function') onPrimaryReady();
   });
 }
 
@@ -1323,6 +1324,7 @@ function deactivate() {
   if (bootUiTimer) { clearTimeout(bootUiTimer); bootUiTimer = null; }
   try { fs.unwatchFile(__filename); } catch (e) {}
   liveControl.close();
+  if (portWatch) { portWatch.stop(); portWatch = null; }
   if (outboxWatch) { outboxWatch.close(); outboxWatch = null; }
   if (remoteServer) { remoteServer.close(); remoteServer = null; }
   stopPcWorkers();

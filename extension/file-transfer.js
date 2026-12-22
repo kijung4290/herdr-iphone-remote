@@ -17,6 +17,8 @@ const MAX_ZIP_FILES = 20000;
 const MAX_SCAN = 100000;
 const MAX_LIST = 1000;
 const MAX_TEXT = 1024 * 1024;
+const MAX_ATTACH = 50 * 1024 ** 2;
+const ATTACH_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
 const BUNDLE_MS = 30 * 60 * 1000;
 const RECEIVED_ID = 'received';
 const OUTBOX_ID = 'outbox';
@@ -182,6 +184,7 @@ async function scanItems(items) {
     let children;
     try { children = await fsp.readdir(cur.dir, { withFileTypes: true }); } catch (_) { skipped.push(cur.name + '/ (열 수 없음)'); continue; }
     if (!children.length) entries.push({ dir: true, name: cur.name, mtime: new Date() });
+    if (entries.length > 60000) throw new TransferError('빈 폴더가 너무 많습니다. 더 적게 골라 주세요.', 413); // ZIP은 65,535개까지만 담는다
     for (const child of children) {
       if (++seen > MAX_SCAN) throw new TransferError('항목이 너무 많습니다. 더 안쪽 폴더를 골라 주세요.', 413);
       const name = `${cur.name}/${child.name}`;
@@ -213,7 +216,7 @@ async function readJson(req) {
   try { return JSON.parse(text) || {}; } catch (_) { throw new TransferError('요청을 읽을 수 없습니다.'); }
 }
 
-function createFileTransfer({ getRoots, readClipboard, writeClipboard, outbox, receivedItems, dest, onReceived, onShare }) {
+function createFileTransfer({ getRoots, readClipboard, writeClipboard, outbox, receivedItems, dest, attachDir, onReceived, onShare }) {
   const bundles = new Map(); // 받기 번호 → 고른 항목. 긴 한글 목록을 주소에 싣지 않으려고 쓴다.
 
   function roots() {
@@ -342,11 +345,11 @@ function createFileTransfer({ getRoots, readClipboard, writeClipboard, outbox, r
   }
 
   // 겹치지 않는 이름을 찾는다. make는 이미 있으면 EEXIST로 실패해야 하므로 기존 파일을 덮어쓰지 않는다.
-  async function makeUnique(dir, wanted, isFile, make) {
+  async function makeUnique(dir, wanted, isFile, make, numbered = (stem, n, ext) => `${stem} (${n})${ext}`) {
     const ext = isFile ? path.extname(wanted) : '';
     const stem = wanted.slice(0, wanted.length - ext.length);
     for (let n = 1; ; n++) {
-      const name = n === 1 ? wanted : `${stem} (${n})${ext}`;
+      const name = n === 1 ? wanted : numbered(stem, n, ext);
       try { return { name, made: await make(path.join(dir, name)) }; } catch (e) { if (e.code !== 'EEXIST' || n >= 1000) throw e; }
     }
   }
@@ -374,6 +377,26 @@ function createFileTransfer({ getRoots, readClipboard, writeClipboard, outbox, r
     return target;
   }
 
+  async function saveUpload(req, folder, wanted, max, numbered) {
+    const { name, made: handle } = await makeUnique(folder, wanted, true, file => fsp.open(file, 'wx'), numbered);
+    const file = path.join(folder, name);
+    let size = 0;
+    const limit = new Transform({ transform(chunk, _enc, cb) {
+      size += chunk.length;
+      cb(size > max ? new TransferError(`파일은 하나에 ${max >= 1024 ** 3 ? max / 1024 ** 3 + 'GB' : max / 1024 ** 2 + 'MB'}까지 보낼 수 있습니다.`, 413) : null, chunk);
+    } });
+    try {
+      await pipeline(req, limit, handle.createWriteStream());
+      await handle.close();
+    } catch (e) {
+      // 도중에 끊긴 파일은 온전한 것처럼 남기지 않는다
+      await handle.close().catch(() => {});
+      await fsp.unlink(file).catch(() => {});
+      throw e;
+    }
+    return { name, size, path: file };
+  }
+
   async function upload(url, req) {
     if (Number(req.headers['content-length']) > MAX_UPLOAD) throw new TransferError('파일은 하나에 2GB까지 보낼 수 있습니다.', 413);
     uploading++;
@@ -381,25 +404,24 @@ function createFileTransfer({ getRoots, readClipboard, writeClipboard, outbox, r
     try {
       const inFolder = !!url.searchParams.get('folder');
       const folder = await uploadTarget(url);
-      const { name, made: handle } = await makeUnique(folder, safeFileName(url.searchParams.get('name')), true, file => fsp.open(file, 'wx'));
-      const file = path.join(folder, name);
-      let size = 0;
-      const limit = new Transform({ transform(chunk, _enc, cb) {
-        size += chunk.length;
-        cb(size > MAX_UPLOAD ? new TransferError('파일은 하나에 2GB까지 보낼 수 있습니다.', 413) : null, chunk);
-      } });
-      try {
-        await pipeline(req, limit, handle.createWriteStream());
-        await handle.close();
-      } catch (e) {
-        // 도중에 끊긴 파일은 온전한 것처럼 남기지 않는다
-        await handle.close().catch(() => {});
-        await fsp.unlink(file).catch(() => {});
-        throw e;
-      }
+      const { name, size, path: file } = await saveUpload(req, folder, safeFileName(url.searchParams.get('name')), MAX_UPLOAD);
       received++;
       return { id: inFolder ? null : (await receivedItems.add([file]))[0], name, size };
     } finally { uploading--; settleReceived(); }
+  }
+
+  // 대화에 붙이는 사진·파일. 바탕화면을 어지르지 않게 따로 두고, 에이전트가 읽을 수 있게 경로를 돌려준다. 일주일 지나면 지운다.
+  async function attach(url, req) {
+    if (!attachDir) throw new TransferError('지원하지 않는 요청입니다.', 404);
+    if (Number(req.headers['content-length']) > MAX_ATTACH) throw new TransferError('첨부는 하나에 50MB까지 됩니다.', 413);
+    await fsp.mkdir(attachDir, { recursive: true });
+    for (const old of await fsp.readdir(attachDir)) {
+      const file = path.join(attachDir, old);
+      try { const st = await fsp.lstat(file); if (st.isFile() && Date.now() - st.mtimeMs > ATTACH_KEEP_MS) await fsp.unlink(file); } catch (_) {}
+    }
+    // 터미널에 그대로 써도 나뉘지 않게 빈칸과 따옴표류를 없앤다
+    const wanted = safeFileName(url.searchParams.get('name')).replace(/[\s'`$&;()%!^,=]+/g, '_');
+    return saveUpload(req, attachDir, wanted, MAX_ATTACH, (stem, n, ext) => `${stem}_${n}${ext}`);
   }
 
   // 받은 것을 다른 기기도 받게 'PC에서 보냄'에 담는다. 받은 기록이 있는 것만 되고 PC의 다른 파일은 담을 수 없다.
@@ -420,6 +442,7 @@ function createFileTransfer({ getRoots, readClipboard, writeClipboard, outbox, r
     if (key === 'POST /api/files/outbox/clear') return clearOutbox();
     if (key === 'GET /api/files/download') { await download(url, res); return undefined; }
     if (key === 'POST /api/files/upload') return upload(url, req);
+    if (key === 'POST /api/files/attach') return attach(url, req);
     if (key === 'POST /api/files/folder') return createFolder(url);
     if (key === 'POST /api/files/share') return share(req);
     if (key === 'GET /api/files/dest') return dest.state();

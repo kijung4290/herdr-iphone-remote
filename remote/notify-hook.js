@@ -74,10 +74,10 @@ async function buildPayload() {
   if (input.hook_event_name === 'Stop') {
     if (input.stop_hook_active) return null;
     const said = clip(input.last_assistant_message || lastClaudeText(input.transcript_path), 110);
-    return { title: `클로드 · ${folder}`, body: said ? `✅ 작업 완료 — ${said}` : '✅ 작업 완료', tag };
+    return { title: `클로드 · ${folder}`, body: said ? `✅ 작업 완료 — ${said}` : '✅ 작업 완료', tag, agentSession: input.session_id };
   }
   if (input.hook_event_name === 'Notification') {
-    return { title: `클로드 · ${folder}`, body: `🙋 ${koreanApproval(input.message)}`, tag };
+    return { title: `클로드 · ${folder}`, body: `🙋 ${koreanApproval(input.message)}`, tag, agentSession: input.session_id };
   }
   return null;
 }

@@ -13,6 +13,8 @@ const extensionDir = fs.existsSync(sourceExtensionDir) ? sourceExtensionDir : pa
 const { isAllowedRequest, setSecurityHeaders } = require(path.join(extensionDir, 'remote-guard.js'));
 const { createFileTransfer } = require(path.join(extensionDir, 'file-transfer.js'));
 const { Outbox, showToast } = require(path.join(extensionDir, 'outbox.js'));
+const { PWA_MANIFEST, SERVICE_WORKER_JS, pageBuild, sendScreenshot } = require(path.join(extensionDir, 'web-app.js'));
+const PAGE_BUILD = pageBuild(extensionDir);
 const { ReceiveDest } = require(path.join(extensionDir, 'receive-dest.js'));
 const { createLiveControl } = require(path.join(extensionDir, 'live-control.js'));
 const liveControl = createLiveControl({ script: path.join(path.dirname(PC_CONTROL_PS1), 'live-control.ps1') });
@@ -62,44 +64,6 @@ function runPcControl(args, timeout = 15000) {
   });
 }
 
-const PWA_MANIFEST = JSON.stringify({
-  name: '원격 제어',
-  short_name: '원격 제어',
-  start_url: '/',
-  scope: '/',
-  display: 'standalone',
-  background_color: '#000000',
-  theme_color: '#000000',
-  icons: [
-    { src: '/icon-180.png', sizes: '180x180', type: 'image/png' },
-    { src: '/icon-512.png', sizes: '512x512', type: 'image/png' }
-  ]
-});
-
-const SERVICE_WORKER_JS = `
-self.addEventListener('install', () => self.skipWaiting());
-self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
-self.addEventListener('push', (e) => {
-  let d = {};
-  try { d = e.data ? e.data.json() : {}; } catch (err) { d = { body: e.data ? e.data.text() : '' }; }
-  e.waitUntil(self.registration.showNotification(d.title || '원격 제어', {
-    body: d.body || '',
-    tag: d.tag || undefined,
-    icon: '/icon-180.png',
-    badge: '/icon-180.png',
-    data: { url: d.url === '/#send' ? d.url : '/' }
-  }));
-});
-self.addEventListener('notificationclick', (e) => {
-  e.notification.close();
-  const url = (e.notification.data && e.notification.data.url) || '/';
-  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((wins) => {
-    for (const w of wins) { if ('focus' in w) { w.postMessage({ open: url }); return w.focus(); } }
-    return self.clients.openWindow(url);
-  }));
-});
-`;
-
 function readJsonBody(req, limit = 64 * 1024) {
   return new Promise((resolve, reject) => {
     let body = '';
@@ -123,7 +87,14 @@ function typeIntoActiveWindow(text, pressEnter = true) {
   return runPcControl(['-Cmd', 'typetext', '-KeyName', payload], 15000 + payload.length * 150);
 }
 
-const server = http.createServer(async (req, res) => {
+// 요청 하나의 오류로 서버가 꺼지지 않게 한다
+const server = http.createServer((req, res) => handle(req, res).catch(() => {
+  if (res.headersSent) { res.destroy(); return; }
+  res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
+  res.end(JSON.stringify({ ok: false, error: 'PC에서 처리하지 못했습니다.' }));
+}));
+
+async function handle(req, res) {
   res.setHeader('Cache-Control', 'no-store');
   setSecurityHeaders(res);
   if (!isAllowedRequest(req.headers)) {
@@ -140,7 +111,7 @@ const server = http.createServer(async (req, res) => {
 
   if (req.method === 'GET' && req.url === '/api/state') {
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-    res.end(JSON.stringify({ terminals: [], agents: [], sessions: [], workspaceAvailable: false, host: os.hostname(), outbox: (await outbox.ids()).length }));
+    res.end(JSON.stringify({ terminals: [], agents: [], sessions: [], workspaceAvailable: false, build: PAGE_BUILD, host: os.hostname(), outbox: (await outbox.ids()).length }));
     return;
   }
 
@@ -162,7 +133,7 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  if (req.method === 'GET' && ['/workspace-ui.js', '/transfer-ui.js', '/live-ui.js', '/workspace-ui.css', '/live-ui.css', '/icon-180.png', '/icon-512.png'].includes(req.url)) {
+  if (req.method === 'GET' && ['/page-kit.js', '/workspace-ui.js', '/transfer-ui.js', '/live-ui.js', '/workspace-ui.css', '/live-ui.css', '/icon-180.png', '/icon-512.png'].includes(req.url)) {
     try {
       const types = { '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png' };
       res.writeHead(200, { 'Content-Type': types[path.extname(req.url)] });
@@ -176,8 +147,7 @@ const server = http.createServer(async (req, res) => {
     const mode = urlObj.searchParams.get('mode') || 'term1';
     const b64 = ['mon1', 'mon2', 'term1', 'term2'].includes(mode)
       ? await runPcControl(['-Cmd', 'capture', '-Mode', mode]) : null;
-    res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ image: b64 ? `data:image/jpeg;base64,${b64}` : null }));
+    sendScreenshot(res, b64, urlObj.searchParams.get('tag'));
     return;
   }
 
@@ -261,11 +231,11 @@ const server = http.createServer(async (req, res) => {
   // Require the same HTML from extension.js or serve directly
   res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
   res.end(getHtml());
-});
+}
 
 function getHtml() {
   try {
-    return require(path.join(extensionDir, 'mobile-page.js')).getIphoneWebAppHtml();
+    return require(path.join(extensionDir, 'mobile-page.js')).getIphoneWebAppHtml(PAGE_BUILD);
   } catch (e) {}
   return '<h1>Remote Server Running</h1>';
 }

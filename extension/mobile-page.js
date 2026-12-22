@@ -1,6 +1,7 @@
 'use strict';
 
-function getIphoneWebAppHtml() {
+// build: 이 화면의 판 번호 (web-app.js의 pageBuild)
+function getIphoneWebAppHtml(build = '') {
   return `<!DOCTYPE html>
 <html lang="ko">
 <head>
@@ -15,6 +16,8 @@ function getIphoneWebAppHtml() {
   <title>AI 작업실 · 원격 제어</title>
   <link rel="stylesheet" href="/workspace-ui.css">
   <link rel="stylesheet" href="/live-ui.css">
+  <script>window.PAGE_BUILD = '${build}';</script>
+  <script src="/page-kit.js"></script>
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="apple-touch-icon" href="/icon-180.png">
   <style>
@@ -430,6 +433,10 @@ function getIphoneWebAppHtml() {
       width: 44px; height: 44px; border-radius: 50%; flex: none;
       display: grid; place-items: center; background: var(--action); color: #fff;
     }
+    .attach { width: 36px; height: 44px; flex: none; display: grid; place-items: center; color: var(--label-2); margin-left: -6px; }
+    .attach svg { width: 20px; height: 20px; }
+    .attach:disabled { opacity: 0.4; }
+    .attach[hidden] { display: none; }
     .send:disabled { background: var(--fill); color: var(--label-3); }
     .send svg { width: 18px; height: 18px; }
     .clip-bar { display: grid; gap: 6px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 108px), 1fr)); }
@@ -1004,6 +1011,11 @@ function getIphoneWebAppHtml() {
     <div class="dock-compose">
     <button type="button" class="quick-toggle" id="quickKeysToggle" aria-controls="dockKeys" aria-expanded="false">빠른 키</button>
     <div class="field">
+      <button type="button" class="attach" id="attachBtn" aria-label="사진·파일 붙이기">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5l-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l8.6-8.6a3.7 3.7 0 0 1 5.2 5.2l-8.6 8.6a1.8 1.8 0 0 1-2.6-2.6l7.9-7.9"/></svg>
+      </button>
+      <!-- 형식을 적어 두면 아이폰이 HEIC 사진을 에이전트가 읽을 수 있는 JPEG로 바꿔 준다 -->
+      <input type="file" id="attachFile" multiple hidden accept="image/jpeg,image/png,image/webp,image/gif,application/pdf,text/*,.md,.csv,.json,.log,.docx,.xlsx,.pptx,.hwp,.hwpx,.zip">
       <textarea id="promptInput" rows="1" aria-label="메시지 또는 명령어" placeholder="명령어 또는 메시지" enterkeyhint="send"
         autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"
         oninput="syncSend()" onkeydown="onInputKey(event)"></textarea>
@@ -1067,7 +1079,7 @@ function getIphoneWebAppHtml() {
       t.textContent = msg;
       t.classList.add('show');
       clearTimeout(toastTimer);
-      toastTimer = setTimeout(function () { t.classList.remove('show'); }, 1300);
+      toastTimer = setTimeout(function () { t.classList.remove('show'); }, Math.min(6000, 1000 + String(msg).length * 60)); // 긴 안내는 읽을 만큼 오래 보여 준다
     }
 
     function renderStatus() {
@@ -1487,6 +1499,7 @@ function getIphoneWebAppHtml() {
     function setTarget(t) {
       inputTarget = t;
       setSeg('targetSeg', t);
+      el('attachBtn').hidden = t !== 'term'; // PC 창에는 경로가 글자로만 들어가므로 에이전트에게 보낼 때만 쓴다
       el('promptInput').placeholder = t === 'term' ? '명령어 또는 메시지' : '카톡·브라우저·문서에 입력할 내용';
       // PC 창으로 보낼 때는 '보낼 곳'이 작업이 아니라 마지막으로 누른 PC 창이다
       el('dockTarget').classList.toggle('pc-mode', t === 'pc');
@@ -1747,11 +1760,10 @@ function getIphoneWebAppHtml() {
 
     async function loadState() {
       try {
-        var res = await fetch('/api/state');
-        var data = await res.json();
-        if (!res.ok) throw new Error('state');
+        var data = await fetchT('/api/state', 10000, function (res) { if (!res.ok) throw new Error('state'); return res.json(); });
         if (window.AgentWorkspaceUI) AgentWorkspaceUI.acceptState(data);
         if (window.setOutboxCount) setOutboxCount(data.outbox);
+        checkBuild(data.build);
         online = true;
         hostName = data.host || '';
         el('maxBtn').classList.toggle('on', !!data.isTerminalMaximized);
@@ -1777,6 +1789,7 @@ function getIphoneWebAppHtml() {
     // 캡처 도중 클릭하면 지금 받는 화면은 클릭 전 모습이다.
     // 그때 들어온 새로고침은 버리지 않고, 끝나자마자 한 번 더 찍어 클릭 결과를 바로 보여준다.
     var snapAgain = false;
+    var shot = { mode: '', tag: '', url: '' }; // 지금 보이는 사진. 같으면 PC가 다시 보내지 않는다.
     async function refreshScreen() {
       if (captureMode === 'text') { refreshText(); return; }
       if (busySnap) { snapAgain = true; return; }
@@ -1784,14 +1797,23 @@ function getIphoneWebAppHtml() {
       snapAgain = false;
       var mode = captureMode;
       try {
-        var res = await fetch('/api/screenshot?mode=' + mode + '&t=' + Date.now());
-        var data = await res.json();
+        var data = await fetchT('/api/screenshot?mode=' + mode + '&tag=' + (shot.mode === mode ? shot.tag : ''), 15000, async function (res) {
+          if (res.status === 204) return { same: true };
+          if (!res.ok || (res.headers.get('Content-Type') || '').indexOf('image/') !== 0) return {};
+          return { blob: await res.blob(), tag: res.headers.get('X-Tag') || '' };
+        });
         online = true;
         if (mode === captureMode) {
-          if (data.image) {
-            el('screenImg').src = data.image;
+          if (data.same) {
+            el('placeholder').classList.add('hidden');
+          } else if (data.blob) {
+            var old = shot.url;
+            shot = { mode: mode, tag: data.tag, url: URL.createObjectURL(data.blob) };
+            el('screenImg').onload = el('screenImg').onerror = function () { if (old) URL.revokeObjectURL(old); old = ''; };
+            el('screenImg').src = shot.url;
             el('placeholder').classList.add('hidden');
           } else {
+            shot.tag = '';
             el('placeholderText').textContent = '화면을 가져오지 못했어요';
             el('placeholder').classList.remove('hidden');
           }
@@ -1957,7 +1979,7 @@ function getIphoneWebAppHtml() {
       var meta = el('textMeta');
       meta.textContent = (data.sized === false ? '크기 확인 중' : since ? since.toLocaleTimeString('ko-KR', { hour: 'numeric', minute: '2-digit' }) + '부터' : '') +
         (data.alt ? ' · 전체 화면' : '');
-      meta.title = data.sized === false ? 'PC 터미널 크기를 아직 몰라요. PC에서 터미널 크기를 한 번 바꾸거나 새 출력이 나오면 맞춰져요.' : '이 시각부터 받은 출력이에요. 그 전 내용은 터미널 화면에서 보세요.';
+      meta.title = data.sized === false ? 'PC 터미널 크기를 아직 몰라요. PC에서 터미널 크기를 한 번 바꾸거나 새 출력이 나오면 맞춰져요.' : '이 시각부터 받은 출력이에요. 그 전 내용은 모니터 화면에서 보세요.';
       if (!data.lines.length) {
         renderTextEmpty('아직 받은 출력이 없어요. PC 터미널에 새 글자가 나오면 여기에 보여요. 그 전 내용은 모니터 화면에서 볼 수 있어요.', 'screen');
         return true;
@@ -2009,8 +2031,7 @@ function getIphoneWebAppHtml() {
       textState.busy = true;
       textState.again = false;
       try {
-        var res = await fetch('/api/terminal-text?id=' + encodeURIComponent(id) + '&since=' + textState.version);
-        var data = await res.json().catch(function () { return null; });
+        var data = await fetchT('/api/terminal-text?id=' + encodeURIComponent(id) + '&since=' + textState.version, 10000, function (res) { return res.json().catch(function () { return null; }); });
         online = true;
         if (captureMode === 'text' && id === textState.id) {
           if (!data) {

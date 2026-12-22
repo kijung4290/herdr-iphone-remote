@@ -108,15 +108,26 @@ class AgentWorkspace {
     this.bindings = new Map();
     this.store = { version: 1, agents: DEFAULT_AGENTS.map(a => ({ ...a })), sessions: [] };
     this.error = '';
+    this.seen = ''; // 마지막으로 읽거나 쓴 저장 파일의 시각·크기
+    this.refresh();
+    this.sync();
+  }
+
+  stamp() { try { const s = fs.statSync(this.file); return `${s.mtimeMs}:${s.size}`; } catch (_) { return ''; } }
+
+  // VS Code 창이 여러 개면 저장 파일을 함께 쓴다. 다른 창이 고쳤으면 다시 읽고 나서 바꿔야 그 창의 작업이 지워지지 않는다.
+  refresh() {
+    const now = this.stamp();
+    if (this.error || !now || now === this.seen) return;
     try {
-      const saved = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
+      const saved = JSON.parse(fs.readFileSync(this.file, 'utf8').replace(/^\uFEFF/, ''));
       if (saved.version !== 1 || !Array.isArray(saved.agents) || !Array.isArray(saved.sessions)) throw new Error('invalid store');
       if (saved.agents.some(a => !a || typeof a.id !== 'string' || typeof a.name !== 'string' || typeof a.command !== 'string') || saved.sessions.some(s => !s || typeof s.id !== 'string' || typeof s.title !== 'string' || typeof s.cwd !== 'string' || typeof s.createdAt !== 'string')) throw new Error('invalid records');
       this.store = saved;
+      this.seen = now;
     } catch (e) {
       if (e.code !== 'ENOENT') this.error = '작업실 저장 파일을 읽지 못했습니다. 원본을 보존했습니다. PC에서 agent-workspace.json을 확인하세요.';
     }
-    this.sync();
   }
 
   commit(change) {
@@ -128,6 +139,7 @@ class AgentWorkspace {
       const tmp = `${this.file}.${process.pid}.tmp`;
       fs.writeFileSync(tmp, JSON.stringify(this.store, null, 2), { encoding: 'utf8', mode: 0o600 });
       fs.renameSync(tmp, this.file);
+      this.seen = this.stamp();
       return result;
     } catch (e) {
       this.store = before;
@@ -169,6 +181,7 @@ class AgentWorkspace {
   }
 
   sync() {
+    this.refresh();
     this.bindings.clear();
     for (const term of this.vscode.window.terminals) {
       const id = this.idFor(term);
@@ -225,6 +238,7 @@ class AgentWorkspace {
   }
 
   saveAgent(data) {
+    this.refresh();
     const existing = data.id && this.store.agents.find(a => a.id === data.id);
     if (data.id && !existing) throw new Error('에이전트를 찾지 못했습니다. 목록을 새로고침하세요.');
     const agent = {
@@ -247,12 +261,14 @@ class AgentWorkspace {
   }
 
   deleteAgent(id) {
+    this.refresh();
     if (!this.store.agents.some(a => a.id === id)) throw new Error('에이전트를 찾지 못했습니다.');
     this.commit(() => { this.store.agents = this.store.agents.filter(a => a.id !== id); });
   }
 
   // launch: 이어서 열기에서 쓰는 실행 명령·원래 대화 ID
   create(data, launch = {}) {
+    this.refresh();
     const agent = this.store.agents.find(a => a.id === data.agentId);
     if (!agent) throw new Error('사용할 에이전트를 선택하세요.');
     const id = randomUUID();
@@ -346,6 +362,7 @@ class AgentWorkspace {
   }
 
   async rename(id, value) {
+    this.refresh();
     const name = field(value, '이름', 80, true).replace(/\s+/g, ' ');
     const session = this.store.sessions.find(s => s.id === id);
     if (session) this.update(id, { title: name });
@@ -374,7 +391,8 @@ class AgentWorkspace {
       if (!await until(() => window.activeTerminal === term)) return false;
       await this.vscode.commands.executeCommand('workbench.action.terminal.renameWithArg', { name });
       const done = await until(() => term.name === name);
-      if (done && session) this.commit(() => { this.store.sessions.find(s => s.id === id).terminalName = name; });
+      this.refresh();
+      if (done && this.store.sessions.some(s => s.id === id)) this.commit(() => { this.store.sessions.find(s => s.id === id).terminalName = name; });
       return done;
     } catch (_) { return false; }
     finally { if (before && before !== term && window.terminals.includes(before)) before.show(true); }
@@ -386,6 +404,7 @@ class AgentWorkspace {
   }
 
   dropName(id) {
+    this.refresh();
     if (this.store.names && Object.hasOwn(this.store.names, id)) this.commit(() => { delete this.store.names[id]; });
   }
 
@@ -396,6 +415,7 @@ class AgentWorkspace {
   }
 
   update(id, data) {
+    this.refresh();
     const s = this.store.sessions.find(s => s.id === id);
     if (!s) throw new Error('작업을 찾지 못했습니다.');
     const changes = {};
@@ -427,9 +447,18 @@ class AgentWorkspace {
   }
 
   notify(data) {
+    this.refresh();
     if (!data.sessionId || !this.store.sessions.some(s => s.id === data.sessionId)) return;
     if (!['waiting', 'done'].includes(data.status)) return;
     this.update(data.sessionId, { status: data.status, lastMessage: data.message || data.body || '' });
+  }
+
+  // 알림이 온 작업이 떠 있는 터미널 ID. 작업 번호가 없으면 실행 중인 Claude 대화 번호로 찾는다.
+  openTerminalFor(sessionId, agentSession) {
+    this.sync();
+    if (sessionId && this.bindings.has(sessionId)) return sessionId;
+    if (agentSession) for (const [term, live] of this.liveAgents()) if (live.sessionId === agentSession) return this.idFor(term) || '';
+    return '';
   }
 
   forget(id) {

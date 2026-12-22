@@ -414,6 +414,45 @@
   function forget() { down.clear(); pressed = 0; mods.clear(); touches.clear(); gesture.held = false; gesture.kind = 'done'; clearTimeout(gesture.timer); showMods(); }
   window.addEventListener('blur', () => { if (opened) { send(['x']); down.clear(); pressed = 0; } });
 
+  // 한 번에 너무 긴 글은 PC가 받지 않으므로 나눠 보낸다
+  function sendText(text) { const all = Array.from(text); for (let i = 0; i < all.length; i += 1000) send(['t', all.slice(i, i + 1000).join('')]); }
+
+  // ---------- 휴대폰과 PC 사이 복사·붙여넣기 ----------
+  async function clipboardApi(text) {
+    const res = await fetch('/api/files/clipboard', text === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'text/plain; charset=utf-8' }, body: text });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) throw new Error(data.error || 'PC 클립보드를 쓰지 못했습니다.');
+    return data.result;
+  }
+  // PC에서 고른 글을 복사해 휴대폰 클립보드에도 넣는다
+  async function copyToPhone() {
+    flush();
+    combo(['ControlLeft', 'KeyC']);
+    const text = new Promise(resolve => setTimeout(resolve, 350)).then(() => clipboardApi()).then(r => { if (!r.text) throw new Error('복사된 글이 없습니다.'); return r.text; });
+    text.catch(() => {});
+    try {
+      // 사파리는 누른 순간에 쓰기를 시작해야 허락하므로, 글은 나중에 채워 넣는다
+      if (window.ClipboardItem && navigator.clipboard.write) await navigator.clipboard.write([new ClipboardItem({ 'text/plain': text.then(t => new Blob([t], { type: 'text/plain' })) })]);
+      else await navigator.clipboard.writeText(await text);
+      notice('휴대폰에도 복사했습니다.', 1800);
+    } catch (e) {
+      const message = await text.then(() => 'PC에는 복사했지만 휴대폰에 넣지 못했습니다. 옮기기 탭의 [복사한 글]에서 가져오세요.', err => err.message);
+      notice(message, 3500);
+    }
+  }
+  // 휴대폰에 복사해 둔 글을 PC에 넣는다. 여러 줄은 줄마다 Enter가 눌려 채팅이 먼저 보내질 수 있어 클립보드로 붙여넣는다.
+  async function pasteFromPhone() {
+    flush();
+    let text = '';
+    try { text = await navigator.clipboard.readText(); } catch (_) { notice('휴대폰 클립보드를 읽지 못했습니다. 입력 줄을 길게 눌러 붙여넣어 주세요.', 3500); return; }
+    if (!text) { notice('휴대폰에 복사된 글이 없습니다.', 2500); return; }
+    try {
+      if (/[\r\n]/.test(text) || text.length > 300) { await clipboardApi(text); combo(['ControlLeft', 'KeyV']); }
+      else sendText(text);
+      resetKeys();
+    } catch (e) { notice(e.message, 3500); }
+  }
+
   // ---------- 휴대폰 키보드 ----------
   // 아이폰 한글은 'ㅎ→하→한'처럼 이미 넣은 글자를 바꾼다. 마지막 한글 글자는 다음 글자가 오거나 잠시 멈출 때 보내고,
   // 그 뒤에 또 바뀌면 PC에서 지우고 다시 넣는다. 조합 신호를 주지 않는 브라우저에서도 똑같이 동작한다.
@@ -429,7 +468,7 @@
     while (same < target.length && same < sentText.length && target[same] === sentText[same]) same++;
     for (let i = sentText.length; i > same; i--) { send(['k', 'Backspace', 1]); send(['k', 'Backspace', 0]); }
     const add = target.slice(same).join('');
-    if (add) send(['t', add]);
+    if (add) sendText(add);
     sentText = target;
   }
   function flush() { clearTimeout(holdTimer); sync(currentText()); }
@@ -509,7 +548,10 @@
   key('한/영', 'Lang1'); key('⌫', 'Backspace', '지우기'); key('⏎', 'Enter', 'Enter');
   key('←', 'ArrowLeft', '왼쪽'); key('↑', 'ArrowUp', '위'); key('↓', 'ArrowDown', '아래'); key('→', 'ArrowRight', '오른쪽');
   key('Del', 'Delete'); key('Home', 'Home'); key('End', 'End'); key('⊞', 'MetaLeft', 'Windows 키');
-  chord('복사', ['ControlLeft', 'KeyC']); chord('붙여넣기', ['ControlLeft', 'KeyV']); chord('되돌리기', ['ControlLeft', 'KeyZ']);
+  const clip = !!(navigator.clipboard && navigator.clipboard.readText);
+  if (clip) { addButton('liveKeyBar', '복사 → 폰', copyToPhone, { native: true }); addButton('liveKeyBar', '폰 글 넣기', pasteFromPhone, { native: true }); }
+  else chord('복사', ['ControlLeft', 'KeyC']);
+  chord('PC 붙여넣기', ['ControlLeft', 'KeyV']); chord('되돌리기', ['ControlLeft', 'KeyZ']);
   chord('창 전환', ['AltLeft', 'Tab']); chord('탭 닫기', ['ControlLeft', 'KeyW']); chord('바탕화면', ['MetaLeft', 'KeyD']); chord('작업 관리자', ['ControlLeft', 'ShiftLeft', 'Escape']);
 
   addButton('liveMainBar', '⌨️', () => {
@@ -560,6 +602,7 @@
   function open() {
     if (opened) return;
     opened = true;
+    keepAwake('live', true);
     window.liveControlOpen = true; // 기존 사진 방식 새로고침을 쉬게 한다
     screen = window.captureMode === 'mon2' ? 1 : 0;
     root.hidden = false;
@@ -581,6 +624,7 @@
     opened = false;
     disconnect();
     window.liveControlOpen = false;
+    keepAwake('live', false);
     keysBox.blur();
     if (document.fullscreenElement) document.exitFullscreen();
     root.hidden = true;
@@ -593,4 +637,5 @@
     if (document.hidden) disconnect(); else { retry = 0; connect(); }
   });
   window.openLiveControl = open;
+  window.closeLiveControl = close;
 })();

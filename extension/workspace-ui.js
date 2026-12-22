@@ -10,6 +10,7 @@
   let showClosed = false;
   let signature = '';
   let dialogReturnFocus;
+  let pendingTask = null; // 알림으로 들어왔지만 아직 목록에 없는 작업
 
   function node(tag, cls, text) {
     const n = document.createElement(tag);
@@ -39,6 +40,7 @@
   }
   function report(err) { showToast(err.message || 'PC에 연결하지 못했습니다.'); }
   async function select(id) {
+    pendingTask = null; // 직접 고르면 알림으로 온 것은 잊는다
     try {
       await request('selectSession', { id });
       remember(id);
@@ -355,6 +357,19 @@
       const stale = selected && !state.terminals.some(t => t.id === selected) && !state.sessions.some(s => s.id === selected);
       if ((!selected || stale) && state.terminals.length) remember((state.terminals.find(t => t.active) || state.terminals[0]).id);
       render();
+      if (pendingTask) { const p = pendingTask; pendingTask = null; this.openTask(p.id, p.until); }
+    },
+    // 알림을 눌렀을 때: 그 작업의 채팅을 연다
+    openTask(id, until = Date.now() + 7000) {
+      setMenuTab('agent');
+      if (!state.terminals.some(t => t.id === id)) {
+        // 앱을 막 열었거나 VS Code가 막 켜졌으면 목록이 덜 찼을 수 있어, 목록을 두어 번 더 받아 본 뒤에 닫혔다고 한다
+        if (Date.now() < until) pendingTask = { id, until };
+        else showToast('그 작업의 터미널은 닫혔습니다.');
+        return;
+      }
+      window.scrollTo(0, 0);
+      select(id);
     },
     selectTerminal(id) { return select(id); },
     get hasTarget() { return !!target(); },

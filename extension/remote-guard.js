@@ -25,4 +25,6 @@ function setSecurityHeaders(res) {
   res.setHeader('Referrer-Policy', 'no-referrer');
 }
 
-module.exports = { isAllowedRequest, setSecurityHeaders };
+const isLoopbackHost = headers => LOOPBACK.test(String(headers.host || ''));
+
+module.exports = { isAllowedRequest, isLoopbackHost, setSecurityHeaders };

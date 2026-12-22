@@ -45,9 +45,6 @@ try {
 
     Write-Log "start (TailscaleOnly=$TailscaleOnly, NoLaunchCode=$NoLaunchCode)"
 
-    # 0. 은퇴한 공개 터널 프로세스 정리
-    Get-Process cloudflared -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-
     [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 
     # 부팅 직후 실행되는 VS Code가 사용자 PATH(npm 전역 CLI 등)를 빠뜨리지 않도록 레지스트리 PATH 동기화
