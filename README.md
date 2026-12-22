@@ -11,6 +11,7 @@
 - **AI 작업실**: 클로드·코덱스·안티그래비티·OpenCode 실행, 작업별 세션·메모, 다른 에이전트로 이어 맡기기, 이전 Claude·Codex 대화 이어서 열기 ([자세히](docs/작업실_기능.md))
 - **열려 있는 터미널 함께 보기**: PC의 VS Code 터미널을 작업실에서 바로 선택. Herdr를 쓰면 Herdr 터미널도 함께 표시
 - **옮기기**: PC 탐색기에서 Shift+오른쪽 클릭으로 보내면 아이폰 알림으로 받기, 작업 폴더에서 골라 받기, 복사한 글 주고받기, 기기의 파일을 PC로 보내기 ([자세히](docs/옮기기.md))
+- **📋 복사 기록**: PC에서 복사한 글을 모아 휴대폰에 복사하거나 PC에 다시 붙여넣기 (켜야 동작, [자세히](docs/옮기기.md#pc에서-복사한-기록))
 - **📎 사진·파일 붙이기**: 휴대폰 사진이나 문서를 골라 클로드·코덱스에게 바로 보내기 ([자세히](docs/작업실_기능.md#사진파일-붙이기와-알림))
 - **작업 완료 알림**: 에이전트가 끝나거나 입력을 기다리면 아이폰 푸시 알림, 누르면 그 작업으로 바로 이동
 - **PC 관리**: 모든 창 최소화, 보안 경고창 닫기, 다시 시작·종료
@@ -96,6 +97,7 @@ notify = ["node", "C:/Users/<사용자>/AppData/Local/vscode-remote/notify-hook.
 | | `agent-sessions.js` | 이전 대화 목록, 실행 중인 Claude 찾기 |
 | | `herdr-terminals.js` | (Herdr가 있을 때) Herdr 터미널 목록·화면·입력 |
 | | `live-ui.*`, `live-control.js`, `ws-lite.js` | 직접 조작: 화면, 연결 |
+| | `clip-history.js`, `clip-ui.js` | PC에서 복사한 글의 기록 |
 | | `page-kit.js`, `web-app.js`, `port-watch.js` | 화면 공통 도구, 웹앱·알림 설정, 창 이어받기 |
 | | `remote-guard.js` | 요청이 내 PC·Tailscale 주소에서 왔는지 검사 |
 | | `file-transfer.js`, `transfer-ui.js`, `outbox.js`, `receive-dest.js`, `transfer-error.js` | 옮기기: 파일·폴더·글 주고받기, PC에서 보낸 목록, 저장할 곳 |
@@ -103,6 +105,7 @@ notify = ["node", "C:/Users/<사용자>/AppData/Local/vscode-remote/notify-hook.
 | `remote/` | `auto-start-remote.ps1` | Tailscale 연결 대기 → VS Code 실행 → `tailscale serve --bg 7788` → 주소 저장 |
 | | `standalone-server.js` | VS Code가 꺼져 있을 때 대신 7788을 여는 폴백 서버 |
 | | `pc-control.ps1` | 화면 캡처, 마우스·키 입력 |
+| | `clipboard-watch.ps1` | 복사한 글 알려 주기 (기록을 켰을 때만 실행) |
 | | `live-control.ps1` | 직접 조작: 바뀐 화면 보내기, 마우스·키 입력 |
 | | `press-no-admin.ps1` | 보안 경고창의 '아니오' 누르기 |
 | | `notify-hook.js` | 에이전트 알림 훅 |

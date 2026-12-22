@@ -41,6 +41,16 @@ function savedRoots() {
   } catch (_) { return []; }
 }
 const receiveDest = new ReceiveDest({ file: path.join(process.env.LOCALAPPDATA || '', 'vscode-remote', 'receive-dest.json'), getRoots: savedRoots });
+const { ClipHistory, createClipApi } = require(path.join(extensionDir, 'clip-history.js'));
+const clipHistory = new ClipHistory({
+  file: path.join(process.env.LOCALAPPDATA || '', 'vscode-remote', 'clip-history.json'),
+  script: path.join(process.env.LOCALAPPDATA || '', 'vscode-remote', 'clipboard-watch.ps1')
+});
+const writeClipboard = text => runClipboard('Set-Clipboard -Value ([Console]::In.ReadToEnd())', text);
+const handleClips = createClipApi(clipHistory, {
+  writeClipboard,
+  paste: async () => String(await runPcControl(['-Cmd', 'sendkey', '-KeyName', '^v']) || '').startsWith('KEY:')
+});
 const handleFileTransfer = createFileTransfer({
   outbox,
   receivedItems: new Outbox(path.join(process.env.LOCALAPPDATA || '', 'vscode-remote', 'received'), 30 * 24 * 60 * 60 * 1000),
@@ -48,7 +58,7 @@ const handleFileTransfer = createFileTransfer({
   onReceived: (count, d) => showToast(`파일 ${count}개를 받았습니다`, `${d.name}에 저장했습니다. 누르면 폴더가 열립니다.`, d.dir),
   getRoots: savedRoots,
   readClipboard: () => runClipboard('[Console]::Out.Write((Get-Clipboard -Raw))'),
-  writeClipboard: text => runClipboard('Set-Clipboard -Value ([Console]::In.ReadToEnd())', text)
+  writeClipboard
 });
 
 function runPcControl(args, timeout = 15000) {
@@ -107,11 +117,11 @@ async function handle(req, res) {
     return;
   }
 
-  if (await handleFileTransfer(req, res)) return;
+  if (await handleFileTransfer(req, res) || await handleClips(req, res)) return;
 
   if (req.method === 'GET' && req.url === '/api/state') {
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-    res.end(JSON.stringify({ terminals: [], agents: [], sessions: [], workspaceAvailable: false, build: PAGE_BUILD, host: os.hostname(), outbox: (await outbox.ids()).length }));
+    res.end(JSON.stringify({ terminals: [], agents: [], sessions: [], workspaceAvailable: false, build: PAGE_BUILD, clips: clipHistory.version, host: os.hostname(), outbox: (await outbox.ids()).length }));
     return;
   }
 
@@ -133,7 +143,7 @@ async function handle(req, res) {
     return;
   }
 
-  if (req.method === 'GET' && ['/page-kit.js', '/workspace-ui.js', '/transfer-ui.js', '/live-ui.js', '/workspace-ui.css', '/live-ui.css', '/icon-180.png', '/icon-512.png'].includes(req.url)) {
+  if (req.method === 'GET' && ['/page-kit.js', '/clip-ui.js', '/workspace-ui.js', '/transfer-ui.js', '/live-ui.js', '/workspace-ui.css', '/live-ui.css', '/icon-180.png', '/icon-512.png'].includes(req.url)) {
     try {
       const types = { '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png' };
       res.writeHead(200, { 'Content-Type': types[path.extname(req.url)] });
@@ -246,7 +256,8 @@ server.requestTimeout = 60 * 60 * 1000;
 server.on('error', () => process.exit(0));
 server.once('listening', () => {
   const watching = outbox.watch(count => showToast(`${count}개를 옮기기에 담았습니다`, '받을 기기의 옮기기 탭에서 받으세요.'));
-  server.once('close', () => watching.close());
+  clipHistory.run();
+  server.once('close', () => { watching.close(); clipHistory.stop(); });
   try {
     fs.writeFileSync(HANDOFF_FILE, 'standalone', 'utf8');
     // VS Code가 같은 포트를 열려 하면 이 PC의 파일을 통해 서버를 넘겨준다.

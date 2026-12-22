@@ -357,6 +357,17 @@ function getIphoneWebAppHtml(build = '') {
     .tf-pick a.clip-btn { display: grid; place-items: center; text-decoration: none; }
     .tf-text { width: 100%; min-height: 96px; margin-bottom: 8px; padding: 10px 12px; border: 0; border-radius: 10px; background: var(--field-bg); color: var(--label); font: inherit; font-size: 16px; resize: vertical; -webkit-user-select: text; user-select: text; }
     #pane-send [hidden] { display: none; }
+    .clip-btn.clear.danger { color: var(--red); }
+    .clip-btn:disabled { opacity: 0.5; }
+    .clip-wide { width: 100%; margin-top: 8px; }
+    .clip-list { max-height: max(260px, 52dvh); overflow-y: auto; overscroll-behavior: contain; }
+    .clip-item + .clip-item { box-shadow: inset 0 0.5px 0 var(--sep); }
+    .clip-item .clip-bar { padding: 0 0 12px; }
+    .clip-main { width: 100%; padding: 11px 0; text-align: left; }
+    .clip-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; font-size: 14.5px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .clip-item.open .clip-text { display: block; max-height: 40dvh; overflow-y: auto; -webkit-user-select: text; user-select: text; }
+    .clip-meta { display: block; margin-top: 4px; font-size: 12px; color: var(--label-2); }
+    .clip-foot { margin-top: 10px; }
     #tfDirection { margin: 12px 0 10px; }
     #tfDirection button { min-height: 44px; }
     .tf-relay { display: flex; align-items: center; gap: 12px; min-height: 48px; margin-top: 10px; font-size: 14px; line-height: 1.4; }
@@ -884,8 +895,9 @@ function getIphoneWebAppHtml(build = '') {
   <!-- 탭: 옮기기 (동작은 transfer-ui.js) -->
   <section class="tab-pane" id="pane-send">
     <div class="segmented" id="tfDirection" role="group" aria-label="옮기는 방향">
-      <button type="button" data-v="in" class="on" aria-pressed="true">⬇ 이 기기로 받기</button>
-      <button type="button" data-v="out" aria-pressed="false">⬆ 이 기기에서 보내기</button>
+      <button type="button" data-v="in" class="on" aria-pressed="true" aria-label="이 기기로 받기">⬇ 받기</button>
+      <button type="button" data-v="out" aria-pressed="false" aria-label="이 기기에서 보내기">⬆ 보내기</button>
+      <button type="button" data-v="clip" aria-pressed="false">📋 복사한 글</button>
     </div>
     <div id="tfIn">
     <div class="chips" id="tfRoots"></div>
@@ -894,11 +906,11 @@ function getIphoneWebAppHtml(build = '') {
       <span class="tf-path" id="tfPath"></span>
       <button type="button" class="clip-btn" id="tfReload" aria-label="목록 새로고침">↻</button>
       <button type="button" class="clip-btn primary" id="tfFolder">폴더 전체</button>
-      <button type="button" class="clip-btn clear" id="tfClear" hidden>목록 비우기</button>
     </div>
     <button type="button" class="clip-btn primary" id="tfTap" aria-pressed="false" onclick="toggleSendTap()" hidden></button>
     <div class="tf-select">
       <label><input type="checkbox" id="tfAll"><span id="tfCount">전체 선택</span></label>
+      <button type="button" class="clip-btn clear danger" id="tfDelete" hidden disabled>지우기</button>
       <button type="button" class="clip-btn primary" id="tfGet" disabled>선택 받기</button>
     </div>
     <div class="card tf-pick" id="tfPick" hidden>
@@ -929,9 +941,11 @@ function getIphoneWebAppHtml(build = '') {
       </div>
       <progress class="tf-progress" id="tfProgress" max="1" value="0" hidden></progress>
       <p class="tf-status" id="tfSendStatus" role="status"></p>
+      <button type="button" class="clip-btn clip-wide" id="tfSent">보낸 파일 보기·지우기</button>
     </div>
 
-    <div class="group-title">복사한 글</div>
+    <div id="tfClip" hidden>
+    <div class="group-title">글 주고받기</div>
     <div class="card">
       <textarea class="tf-text" id="tfText" aria-label="주고받을 글" placeholder="PC에서 가져오거나, PC로 보낼 글을 붙여넣으세요"></textarea>
       <div class="clip-bar">
@@ -940,6 +954,10 @@ function getIphoneWebAppHtml(build = '') {
         <button type="button" class="clip-btn" id="tfTextSend">PC로 보내기</button>
       </div>
       <p class="tf-status" id="tfTextStatus" role="status"></p>
+    </div>
+
+    <div class="group-title">PC에서 복사한 기록</div>
+    <div class="card" id="clipCard"><p class="tf-status">불러오는 중…</p></div>
     </div>
   </section>
 
@@ -1762,6 +1780,7 @@ function getIphoneWebAppHtml(build = '') {
       try {
         var data = await fetchT('/api/state', 10000, function (res) { if (!res.ok) throw new Error('state'); return res.json(); });
         if (window.AgentWorkspaceUI) AgentWorkspaceUI.acceptState(data);
+        if (window.ClipUI) ClipUI.changed(data.clips);
         if (window.setOutboxCount) setOutboxCount(data.outbox);
         checkBuild(data.build);
         online = true;
@@ -2302,6 +2321,7 @@ function getIphoneWebAppHtml(build = '') {
     });
   </script>
   <script src="/workspace-ui.js"></script>
+  <script src="/clip-ui.js"></script>
   <script src="/transfer-ui.js"></script>
   <script src="/live-ui.js"></script>
 </body>

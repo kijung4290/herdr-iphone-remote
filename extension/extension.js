@@ -16,6 +16,7 @@ const { ReceiveDest } = require('./receive-dest');
 const { createLiveControl } = require('./live-control');
 const { PWA_MANIFEST, SERVICE_WORKER_JS, pageBuild, sendScreenshot } = require('./web-app');
 const { watchForFreePort } = require('./port-watch');
+const { ClipHistory, createClipApi } = require('./clip-history');
 const PAGE_BUILD = pageBuild();
 const workspace = new AgentWorkspace(vscode, path.join(process.env.LOCALAPPDATA || __dirname, 'vscode-remote', 'agent-workspace.json'));
 const terminalMirror = new TerminalMirror(vscode, (msg) => logAction(msg));
@@ -35,9 +36,18 @@ const receiveDest = new ReceiveDest({
   }
 });
 let relayed = null; // 다른 기기가 올려 전달한 직후인지, 보낸 기기는 어디인지
+const clipHistory = new ClipHistory({
+  file: path.join(process.env.LOCALAPPDATA || '', 'vscode-remote', 'clip-history.json'),
+  script: path.join(process.env.LOCALAPPDATA || '', 'vscode-remote', 'clipboard-watch.ps1')
+});
+const handleClips = createClipApi(clipHistory, {
+  writeClipboard: text => vscode.env.clipboard.writeText(text),
+  paste: async () => String(await pcCommand({ cmd: 'sendkey', key: '^v' }) || '').startsWith('KEY:')
+});
 const handleFileTransfer = createFileTransfer({
   outbox,
   receivedItems,
+  trash: target => vscode.workspace.fs.delete(vscode.Uri.file(target), { recursive: true, useTrash: true }),
   attachDir: path.join(process.env.LOCALAPPDATA || '', 'vscode-remote', 'attachments'),
   dest: receiveDest,
   onReceived: (count, d) => showToast(`파일 ${count}개를 받았습니다`, `${d.name}에 저장했습니다. 누르면 폴더가 열립니다.`, d.dir),
@@ -477,7 +487,9 @@ function logAction(line) {
 async function typeIntoActiveWindow(text, pressEnter = true) {
   // 비밀번호가 PC 클립보드(기록)에 남지 않도록 글을 클립보드에 넣지 않는다
   const payload = (pressEnter ? '1:' : '0:') + String(text || '');
-  const out = await pcCommand({ cmd: 'typetext', key: payload });
+  const done = clipHistory.hold(); // 예전 관리자 도우미는 한글을 넣을 때 클립보드를 글자마다 쓴다
+  let out;
+  try { out = await pcCommand({ cmd: 'typetext', key: payload }); } finally { done(); }
   if (!out || !out.startsWith('TYPED:')) throw new Error('PC 창 입력을 끝까지 확인하지 못했습니다. PC 화면을 확인한 뒤 다시 보내세요.');
 }
 
@@ -618,7 +630,7 @@ async function handlePushRoute(req, res) {
 
 function serveStatic(req, res) {
   if (req.method !== 'GET') return false;
-  if (['/page-kit.js', '/workspace-ui.js', '/transfer-ui.js', '/live-ui.js', '/workspace-ui.css', '/live-ui.css'].includes(req.url)) {
+  if (['/page-kit.js', '/clip-ui.js', '/workspace-ui.js', '/transfer-ui.js', '/live-ui.js', '/workspace-ui.css', '/live-ui.css'].includes(req.url)) {
     try {
       const content = fs.readFileSync(path.join(__dirname, req.url.slice(1)));
       res.writeHead(200, { 'Content-Type': req.url.endsWith('.css') ? 'text/css; charset=utf-8' : 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store' });
@@ -681,7 +693,7 @@ function startMobileRemoteServer(port = REMOTE_PORT, onPrimaryReady) {
     }
 
     if (serveStatic(req, res)) return;
-    if (await handleFileTransfer(req, res)) return;
+    if (await handleFileTransfer(req, res) || await handleClips(req, res)) return;
     if (req.url.startsWith('/api/push/') || req.url === '/api/notify') {
       if (await handlePushRoute(req, res)) return;
     }
@@ -691,7 +703,7 @@ function startMobileRemoteServer(port = REMOTE_PORT, onPrimaryReady) {
       const state = workspace.state();
       state.terminals = state.terminals.concat(herdrItems.map(t => ({ ...t, ...workspace.named(t.id, t.name) })));
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-      res.end(JSON.stringify({ ...state, host: os.hostname(), isTerminalMaximized, workspaceAvailable: true, build: PAGE_BUILD, outbox: (await outbox.ids()).length }));
+      res.end(JSON.stringify({ ...state, host: os.hostname(), isTerminalMaximized, workspaceAvailable: true, build: PAGE_BUILD, clips: clipHistory.version, outbox: (await outbox.ids()).length }));
       return;
     }
 
@@ -970,6 +982,7 @@ function startMobileRemoteServer(port = REMOTE_PORT, onPrimaryReady) {
     if (port === REMOTE_PORT) {
       saveTransferRoots();
       outboxWatch = outbox.watch(announceOutbox);
+      clipHistory.run();
     }
     // 첫 탭부터 바로 반응하도록 일꾼을 미리 띄워 둔다
     getPcWorker('capture');
@@ -1324,6 +1337,7 @@ function deactivate() {
   if (bootUiTimer) { clearTimeout(bootUiTimer); bootUiTimer = null; }
   try { fs.unwatchFile(__filename); } catch (e) {}
   liveControl.close();
+  clipHistory.stop();
   if (portWatch) { portWatch.stop(); portWatch = null; }
   if (outboxWatch) { outboxWatch.close(); outboxWatch = null; }
   if (remoteServer) { remoteServer.close(); remoteServer = null; }

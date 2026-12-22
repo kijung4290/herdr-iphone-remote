@@ -45,7 +45,7 @@ self.addEventListener('notificationclick', (e) => {
 `;
 
 // 화면 파일로 만든 판 번호. 열어 둔 화면이 자기 번호와 다르면 새 버전이 나온 것이므로 스스로 새로고침한다.
-const PAGE_FILES = ['mobile-page.js', 'page-kit.js', 'workspace-ui.js', 'workspace-ui.css', 'transfer-ui.js', 'live-ui.js', 'live-ui.css'];
+const PAGE_FILES = ['mobile-page.js', 'page-kit.js', 'clip-ui.js', 'workspace-ui.js', 'workspace-ui.css', 'transfer-ui.js', 'live-ui.js', 'live-ui.css'];
 function pageBuild(dir = __dirname) {
   const hash = createHash('sha1');
   for (const name of PAGE_FILES) { try { hash.update(fs.readFileSync(path.join(dir, name))); } catch (_) {} }

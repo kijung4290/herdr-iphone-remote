@@ -431,9 +431,7 @@
     const text = new Promise(resolve => setTimeout(resolve, 350)).then(() => clipboardApi()).then(r => { if (!r.text) throw new Error('복사된 글이 없습니다.'); return r.text; });
     text.catch(() => {});
     try {
-      // 사파리는 누른 순간에 쓰기를 시작해야 허락하므로, 글은 나중에 채워 넣는다
-      if (window.ClipboardItem && navigator.clipboard.write) await navigator.clipboard.write([new ClipboardItem({ 'text/plain': text.then(t => new Blob([t], { type: 'text/plain' })) })]);
-      else await navigator.clipboard.writeText(await text);
+      await copyText(text);
       notice('휴대폰에도 복사했습니다.', 1800);
     } catch (e) {
       const message = await text.then(() => 'PC에는 복사했지만 휴대폰에 넣지 못했습니다. 옮기기 탭의 [복사한 글]에서 가져오세요.', err => err.message);
@@ -551,6 +549,10 @@
   const clip = !!(navigator.clipboard && navigator.clipboard.readText);
   if (clip) { addButton('liveKeyBar', '복사 → 폰', copyToPhone, { native: true }); addButton('liveKeyBar', '폰 글 넣기', pasteFromPhone, { native: true }); }
   else chord('복사', ['ControlLeft', 'KeyC']);
+  addButton('liveKeyBar', '📋 기록', () => ClipUI.toggle(stage, async item => {
+    flush();
+    try { await ClipUI.use(item.id); combo(['ControlLeft', 'KeyV']); resetKeys(); } catch (e) { notice(e.message, 3500); }
+  }), { id: 'liveClips' });
   chord('PC 붙여넣기', ['ControlLeft', 'KeyV']); chord('되돌리기', ['ControlLeft', 'KeyZ']);
   chord('창 전환', ['AltLeft', 'Tab']); chord('탭 닫기', ['ControlLeft', 'KeyW']); chord('바탕화면', ['MetaLeft', 'KeyD']); chord('작업 관리자', ['ControlLeft', 'ShiftLeft', 'Escape']);
 
@@ -622,6 +624,7 @@
     if (!opened) return;
     flush();
     opened = false;
+    ClipUI.close();
     disconnect();
     window.liveControlOpen = false;
     keepAwake('live', false);

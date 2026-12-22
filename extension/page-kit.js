@@ -11,6 +11,21 @@
     try { return await read(await fetch(url, { signal: control.signal })); } finally { clearTimeout(timer); }
   };
 
+  // 휴대폰 클립보드에 넣는다. 사파리는 누른 순간에 쓰기를 시작해야 허락하므로, 글을 받아 오는 중이면 나중에 채워 넣는다.
+  window.copyText = async text => {
+    if (typeof text !== 'string' && window.ClipboardItem && navigator.clipboard.write) {
+      await navigator.clipboard.write([new ClipboardItem({ 'text/plain': Promise.resolve(text).then(t => new Blob([t], { type: 'text/plain' })) })]);
+    } else await navigator.clipboard.writeText(await text);
+  };
+
+  window.agoText = at => {
+    const m = Math.floor((Date.now() - at) / 60000);
+    if (m < 1) return '방금';
+    if (m < 60) return m + '분 전';
+    if (m < 1440) return Math.floor(m / 60) + '시간 전';
+    return Math.floor(m / 1440) + '일 전';
+  };
+
   // ---- 조작하거나 파일을 보내는 동안 휴대폰 화면이 꺼지지 않게 ----
   const reasons = new Set();
   let lock = null, asking = false;

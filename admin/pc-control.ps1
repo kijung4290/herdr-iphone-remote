@@ -521,15 +521,9 @@ function Invoke-TypeText([string]$raw) {
             }
             Start-Sleep -Milliseconds 15
         } else {
-            # 한글 등 VkKeyScan에 없는 문자는 클립보드 복사 후 Ctrl+V
-            Set-Clipboard -Value ([string]$ch)
-            Start-Sleep -Milliseconds 20
-            [WinMouse]::keybd_event(0x11, 0, 0, [UIntPtr]::Zero) # VK_CONTROL down
-            [WinMouse]::keybd_event(0x56, 0, 0, [UIntPtr]::Zero) # V down
+            # 한글·이모지는 글자 그대로 넣는다 (예전에는 글자마다 클립보드를 덮어썼다)
+            [WinMouse]::TypeUnicode([string]$ch)
             Start-Sleep -Milliseconds 15
-            [WinMouse]::keybd_event(0x56, 0, [WinMouse]::KEYEVENTF_KEYUP, [UIntPtr]::Zero)
-            [WinMouse]::keybd_event(0x11, 0, [WinMouse]::KEYEVENTF_KEYUP, [UIntPtr]::Zero)
-            Start-Sleep -Milliseconds 25
         }
     }
     if ($enter) {

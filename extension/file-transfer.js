@@ -216,7 +216,7 @@ async function readJson(req) {
   try { return JSON.parse(text) || {}; } catch (_) { throw new TransferError('요청을 읽을 수 없습니다.'); }
 }
 
-function createFileTransfer({ getRoots, readClipboard, writeClipboard, outbox, receivedItems, dest, attachDir, onReceived, onShare }) {
+function createFileTransfer({ getRoots, readClipboard, writeClipboard, outbox, receivedItems, dest, attachDir, trash, onReceived, onShare }) {
   const bundles = new Map(); // 받기 번호 → 고른 항목. 긴 한글 목록을 주소에 싣지 않으려고 쓴다.
 
   function roots() {
@@ -249,11 +249,11 @@ function createFileTransfer({ getRoots, readClipboard, writeClipboard, outbox, r
   }
 
   async function listNotes(store, notes) {
-    return Promise.all(notes.map(async ({ id, target }) => {
+    return Promise.all(notes.map(async ({ id, target, added }) => {
       try {
         const { name, stat } = await locateNote(store, id);
-        return { id, name, dir: stat.isDirectory(), ...(stat.isDirectory() ? {} : { size: stat.size }) };
-      } catch (e) { return { id, name: path.basename(target), dir: false, blocked: e.status === 403 ? '키 파일' : '없음' }; }
+        return { id, name, at: added, dir: stat.isDirectory(), ...(stat.isDirectory() ? {} : { size: stat.size }) };
+      } catch (e) { return { id, name: path.basename(target), at: added, dir: false, blocked: e.status === 403 ? '키 파일' : '없음' }; }
     }));
   }
 
@@ -269,7 +269,7 @@ function createFileTransfer({ getRoots, readClipboard, writeClipboard, outbox, r
     if (store) {
       let shown = await listNotes(store, (store === outbox ? notes : await store.list()).slice(0, MAX_LIST));
       if (store === receivedItems) shown = shown.filter(i => i.blocked !== '없음'); // PC에서 옮기거나 지운 것은 조용히 뺀다
-      return { roots: tabs, root: id, path: '', items: shown, hidden: 0, truncated: notes.length > MAX_LIST };
+      return { roots: tabs, root: id, path: '', items: shown, hidden: 0, truncated: notes.length > MAX_LIST, canTrash: store === receivedItems && !!trash };
     }
     const { real, rel, stat } = await locate(id, url.searchParams.get('path'));
     if (!stat.isDirectory()) throw new TransferError('폴더가 아닙니다.');
@@ -329,10 +329,30 @@ function createFileTransfer({ getRoots, readClipboard, writeClipboard, outbox, r
     } finally { await handle.close().catch(() => {}); }
   }
 
-  // 목록에서만 지운다. 원본 파일은 그대로 둔다.
-  async function clearOutbox() {
-    if (outbox) await outbox.remove(await outbox.ids());
-    return {};
+  // 주고받은 기록을 지운다. 다른 기기에서 받은 것은 원하면 PC에 저장된 파일도 휴지통으로 보낸다(되살릴 수 있게).
+  // 'PC에서 보냄'의 항목은 PC에 원래 있던 원본이므로 목록에서만 지운다.
+  async function removeNotes(req) {
+    const { root, ids, trash: withFile } = await readJson(req);
+    const store = notesOf(root);
+    if (!store || !Array.isArray(ids) || !ids.length || ids.length > MAX_LIST || !ids.every(id => typeof id === 'string')) throw new TransferError('지울 항목을 고르세요.');
+    if (withFile && (root !== RECEIVED_ID || !trash)) throw new TransferError('PC의 원본은 지울 수 없습니다. 목록에서만 지울 수 있습니다.', 403);
+    const failed = [];
+    let removed = 0;
+    for (const id of new Set(ids)) {
+      const target = await store.target(id);
+      if (!target) continue;
+      if (withFile && await fsp.lstat(target).then(() => true, () => false)) {
+        try {
+          if (path.dirname(target) === target) throw new Error('drive');
+          await trash(target);
+        } catch (_) { failed.push(path.basename(target)); continue; } // 못 지웠으면 기록도 남겨 다시 할 수 있게 한다
+        // 다른 기기에 전달하려고 담아 둔 같은 파일도 목록에서 뺀다
+        if (outbox) await outbox.remove((await outbox.list()).filter(n => n.target.toLowerCase() === target.toLowerCase()).map(n => n.id));
+      }
+      await store.remove([id]);
+      removed++;
+    }
+    return { removed, failed };
   }
 
   // 보낸 기기가 올리기를 모두 끝내고 잠시 조용하면 한 번만 알린다
@@ -439,7 +459,7 @@ function createFileTransfer({ getRoots, readClipboard, writeClipboard, outbox, r
     const key = `${req.method} ${url.pathname}`;
     if (key === 'GET /api/files/list') return list(url);
     if (key === 'POST /api/files/prepare') return prepare(req);
-    if (key === 'POST /api/files/outbox/clear') return clearOutbox();
+    if (key === 'POST /api/files/remove') return removeNotes(req);
     if (key === 'GET /api/files/download') { await download(url, res); return undefined; }
     if (key === 'POST /api/files/upload') return upload(url, req);
     if (key === 'POST /api/files/attach') return attach(url, req);
@@ -479,4 +499,4 @@ function createFileTransfer({ getRoots, readClipboard, writeClipboard, outbox, r
   };
 }
 
-module.exports = { createFileTransfer, isBlockedName, safeFileName };
+module.exports = { readJson, createFileTransfer, isBlockedName, safeFileName };

@@ -15,6 +15,7 @@
   let listSeq = 0;
   let shareFiles = null;
   let outboxCount = 0;
+  let canTrash = false; // 이 목록의 파일을 PC 휴지통으로 보낼 수 있는지
   let unseen = false; // 아직 열어 보지 않은 'PC에서 보냄' 항목이 있음
 
   function node(tag, cls, text) {
@@ -77,7 +78,8 @@
     $('tfUp').hidden = inOutbox || inReceived;
     $('tfUp').disabled = !current;
     $('tfFolder').hidden = inOutbox || inReceived;
-    $('tfClear').hidden = !inOutbox || !items.length;
+    canTrash = !!data.canTrash;
+    $('tfDelete').hidden = !(inOutbox || inReceived) || !items.length;
     const list = $('tfList');
     list.replaceChildren(...items.map(item => {
       const key = keyOf(item);
@@ -86,16 +88,17 @@
       const box = node('input');
       box.type = 'checkbox';
       box.checked = chosen.has(key);
-      box.disabled = !!item.blocked;
+      box.disabled = !!item.blocked && !item.id; // 보낼 수 없는 것도 기록에서 지울 수는 있게 한다
       box.setAttribute('aria-label', item.name + ' 선택');
       box.onchange = () => { if (box.checked) chosen.add(key); else chosen.delete(key); updateBar(); };
       label.append(box);
       const main = node('button', 'tf-open');
       main.type = 'button';
-      main.disabled = !!item.blocked;
+      main.disabled = box.disabled;
+      main.classList.toggle('dim', !!item.blocked);
       const canEnter = item.dir && !inOutbox && !inReceived;
       main.append(node('span', 'tf-icon', item.dir ? '📁' : '📄'), node('span', 'tf-name', item.name),
-        node('span', 'tf-size', item.blocked ? '보낼 수 없음 · ' + item.blocked : canEnter ? '›' : item.dir ? '폴더' : sizeText(item.size)));
+        node('span', 'tf-size', item.blocked ? '보낼 수 없음 · ' + item.blocked : canEnter ? '›' : (item.dir ? '폴더' : sizeText(item.size)) + (item.at ? ' · ' + agoText(item.at) : '')));
       // 폴더 이름은 들어가기, 파일 이름은 선택
       main.onclick = () => { if (canEnter) open(key); else box.click(); };
       row.append(label, main);
@@ -113,7 +116,7 @@
   function updateBar() {
     ++listSeq; // 확인 중이던 이전 선택의 응답은 버린다
     hidePick();
-    const able = items.filter(i => !i.blocked);
+    const able = items.filter(i => !i.blocked || i.id);
     const picked = able.filter(i => chosen.has(keyOf(i)));
     const folders = picked.filter(i => i.dir).length;
     const bytes = picked.reduce((sum, i) => sum + (i.size || 0), 0);
@@ -123,7 +126,8 @@
     $('tfCount').textContent = picked.length
       ? picked.length + '개 선택' + (picked.length > folders ? ' · ' + sizeText(bytes) : '') + (folders ? ' (폴더 ' + folders + '개' + (picked.length > folders ? ' 별도' : '') + ')' : '')
       : '전체 선택';
-    $('tfGet').disabled = !picked.length;
+    $('tfGet').disabled = !picked.some(i => !i.blocked);
+    $('tfDelete').disabled = !picked.length;
   }
 
   // 먼저 이름과 크기를 확인하고 받는다. 오류가 다운로드 화면 대신 여기에 나온다.
@@ -201,6 +205,8 @@
     });
     $('tfIn').hidden = dir !== 'in';
     $('tfOut').hidden = dir !== 'out';
+    $('tfClip').hidden = dir !== 'clip';
+    if (dir === 'clip') ClipUI.load();
     if (dir === 'out') loadDest();
   }
   // ---- 저장할 곳 ----
@@ -383,19 +389,42 @@
   $('tfReload').onclick = () => open(current);
   $('tfFolder').onclick = () => prepare([current]);
   $('tfGet').onclick = () => {
-    const picked = items.filter(i => chosen.has(keyOf(i)));
+    const picked = items.filter(i => !i.blocked && chosen.has(keyOf(i)));
     prepare(picked.map(keyOf), picked.some(i => i.dir) ? null : picked);
   };
   $('tfAll').onchange = () => {
     const on = $('tfAll').checked;
     chosen.clear();
-    if (on) items.forEach(i => { if (!i.blocked) chosen.add(keyOf(i)); });
+    if (on) items.forEach(i => { if (!i.blocked || i.id) chosen.add(keyOf(i)); });
     $('tfList').querySelectorAll('input').forEach(box => { if (!box.disabled) box.checked = on; });
     updateBar();
   };
-  $('tfClear').onclick = async () => {
-    try { await postJson('outbox/clear'); outboxCount = 0; showCount(); await open(''); } catch (e) { status(e.message, true); }
-  };
+  // 주고받은 파일 지우기: 무엇이 지워지는지 고르게 하고, PC 파일은 휴지통으로만 보낸다
+  function askDelete() {
+    const picked = items.filter(i => chosen.has(keyOf(i)));
+    if (!picked.length) return;
+    const sheet = $('sheetBody'), title = node('h2', '', (picked.length === 1 ? picked[0].name : picked[0].name + ' 외 ' + (picked.length - 1) + '개') + ' 지우기');
+    title.id = 'sheetTitle';
+    const choice = (id, text, cls, run) => { const b = node('button', 'big-btn' + cls, text); b.type = 'button'; b.id = id; b.onclick = run; return b; };
+    const run = async trash => {
+      closeNotifySheet();
+      const from = root;
+      try {
+        const r = await postJson('remove', { root: from, ids: picked.map(i => i.id), trash });
+        if (from === 'outbox') { outboxCount = Math.max(0, outboxCount - r.removed); showCount(); }
+        await open('');
+        if (r.failed.length) status('지우지 못했습니다(사용 중이거나 휴지통이 없는 드라이브): ' + r.failed.join(', '), true);
+        else showToast(r.removed + (trash ? '개를 PC 휴지통으로 보냈습니다.' : '개를 목록에서 지웠습니다.'));
+      } catch (e) { status(e.message, true); }
+    };
+    sheet.replaceChildren(title, node('p', '', canTrash ? '목록에서만 지우면 PC에 저장된 파일은 그대로 남습니다. PC 파일도 지우면 휴지통으로 가므로 PC에서 되살릴 수 있습니다.' : '목록에서만 지웁니다. PC에 있는 원본은 그대로 남습니다.'));
+    if (canTrash) sheet.append(choice('tfRemoveFile', 'PC 파일도 지우기 (휴지통)', ' danger', () => run(true)));
+    sheet.append(choice('tfRemoveList', '목록에서만 지우기', canTrash ? ' plain' : '', () => run(false)), choice('tfRemoveCancel', '취소', ' plain', closeNotifySheet));
+    document.body.classList.add('sheet-open');
+  }
+  $('tfDelete').onclick = askDelete;
+  // 보내기 화면에서 이 기기 등이 PC로 보낸 파일 목록을 연다
+  $('tfSent').onclick = () => { setDirection('in'); root = 'received'; open(''); $('tfDirection').scrollIntoView({ block: 'nearest' }); };
 
   function textStatus(text, bad) { const s = $('tfTextStatus'); s.textContent = text; s.classList.toggle('bad', !!bad); }
   $('tfTextGet').onclick = async () => {
