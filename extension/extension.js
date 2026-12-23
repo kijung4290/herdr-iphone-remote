@@ -993,7 +993,7 @@ function startMobileRemoteServer(port = REMOTE_PORT, onPrimaryReady) {
     try { handoffState = fs.readFileSync(HANDOFF_FILE, 'utf8').trim(); } catch (_) {}
     if (handoffAttempts === 0) {
       if (handoffState !== 'standalone') {
-        logAction('remote port 7788 already owned by another VS Code window; waiting for it to close');
+        logAction('remote port 7788 is in use by another window or server; waiting for it to close');
         waitForTurn();
         return;
       }

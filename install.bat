@@ -1,5 +1,5 @@
 @echo off
-rem Double-click to install. For the Herdr version without VS Code: install.bat herdr
+rem Double-click to install (Herdr). For VS Code terminals instead: install.bat vscode
 rem Runs install.ps1 with execution policy bypass for this run only.
 set "MODE=%~1"
 if "%MODE%"=="" set "MODE=auto"

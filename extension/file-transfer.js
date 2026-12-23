@@ -225,7 +225,7 @@ function createFileTransfer({ getRoots, readClipboard, writeClipboard, outbox, r
 
   async function locate(id, rel) {
     const root = roots().find(r => r.id === id);
-    if (!root) throw new TransferError('PC의 VS Code에서 연 폴더가 없습니다.', 404);
+    if (!root) throw new TransferError('PC에서 연 작업 폴더가 없습니다.', 404);
     const target = await resolveInside(root.dir, rel);
     return { ...target, name: path.basename(target.real) || safeFileName(root.name), stat: await fsp.stat(target.real) };
   }

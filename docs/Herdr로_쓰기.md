@@ -1,27 +1,15 @@
-# VS Code 없이 Herdr로 쓰기
+# Herdr로 쓰기
 
-VS Code를 켜 두지 않고 [Herdr](https://herdr.dev)의 터미널로 원격을 쓰는 방식입니다. 아이폰 화면, 접속 주소, 알림, 쓰는 법은 VS Code 방식과 같습니다.
+이 저장소의 기본 방식입니다. 설치 순서는 [README](../README.md#2-설치)에 있고, 여기에는 작업 폴더 정하기, VS Code에서 옮기는 법, 돌아가는 방법을 적었습니다.
 
-```
-아이폰 ──(Tailscale)──> tailscale serve ──> http://127.0.0.1:7788
-                                             숨은 원격 서버 (Node.js, 창 없음)
-                                               ├─ 터미널·클로드·코덱스 → Herdr
-                                               └─ 화면·마우스·키보드·클립보드 → PowerShell
-```
-
-## 준비물
-- Windows 10/11, Herdr, Node.js 22 이상
-- Tailscale 준비는 [README의 1번](../README.md#1-tailscale-준비-처음-한-번)과 같습니다.
-
-## 설치
-명령 창에서 `install.bat herdr`를 실행합니다. VS Code가 없는 PC라면 그냥 `install.bat`을 더블클릭해도 됩니다.
-옮기기 탭에 보일 작업 폴더를 정하려면 이렇게 실행합니다.
+## 작업 폴더 정하기
+옮기기 탭에 보일 폴더를 정하려면 이렇게 설치합니다. 한 번 정하면 다음 업데이트에도 남습니다.
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File install.ps1 -RemoteHost herdr -Folders 'D:\작업'
+powershell -ExecutionPolicy Bypass -Command "& .\install.ps1 -RemoteHost herdr -Folders 'D:\작업','D:\문서'"
 ```
 
-설치가 끝나면 바로 켜지고, 다음부터는 로그인할 때 Herdr와 함께 켜집니다. 접속 주소는 `%LOCALAPPDATA%\vscode-remote\state.json`에 적힙니다.
+정하지 않으면 지금 고른 터미널의 폴더가 보입니다. 접속 주소는 `%LOCALAPPDATA%\vscode-remote\state.json`에 적혀 있습니다.
 
 ## VS Code에서 옮겨 온다면
 1. `install.bat herdr`를 실행합니다. 아이폰 주소, 알림 등록, 작업 기록, 복사 기록은 그대로 이어집니다.

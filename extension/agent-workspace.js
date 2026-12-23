@@ -361,7 +361,7 @@ class AgentWorkspace {
     const found = this.recent().find(h => h.provider === provider && h.id === data.sessionId);
     if (!found) throw new Error('대화 기록을 찾지 못했습니다. 목록을 새로고침하세요.');
     if (found.terminalId) { this.select(found.terminalId); return { switched: true, id: found.terminalId }; }
-    if (found.runningElsewhere) throw new Error('이 대화는 VS Code 밖의 터미널에서 실행 중입니다. 그쪽을 닫은 뒤 이어서 여세요.');
+    if (found.runningElsewhere) throw new Error('이 대화는 PC의 다른 터미널 창에서 실행 중입니다. 그쪽을 닫은 뒤 이어서 여세요.');
     const agent = this.store.agents.find(a => a.id === provider);
     if (!agent) throw new Error(`에이전트 관리에서 ${provider === 'codex' ? 'Codex' : 'Claude'}를 다시 추가하세요.`);
     const command = provider === 'codex' ? `${agent.command} resume ${found.id}` : `${agent.command} --resume ${found.id}`;

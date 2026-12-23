@@ -1,9 +1,10 @@
 ﻿# 아이폰 ↔ PC 원격 (Tailscale 전용) 설치 스크립트
 # 터미널을 누가 맡는지에 따라 두 방식이 있다. 화면과 쓰는 법은 같다.
+#   herdr  : 창 없는 서버와 Herdr로 돈다. 기본 (%LOCALAPPDATA%\vscode-remote\app)
 #   vscode : VS Code 확장이 서버를 맡는다 (%USERPROFILE%\.vscode\extensions\custom.ai-terminal-studio-1.0.0)
-#   herdr  : VS Code 없이 숨은 서버와 Herdr로 돈다 (%LOCALAPPDATA%\vscode-remote\app)
-# 고르지 않으면: 전에 고른 방식 → VS Code가 있으면 vscode → Herdr가 있으면 herdr
-# 예) install.bat herdr   또는   install.ps1 -RemoteHost herdr -Folders 'D:\작업'
+# 고르지 않으면: 전에 고른 방식 → 예전 버전을 VS Code 방식으로 쓰던 PC면 vscode → 그 밖에는 herdr
+#   (Herdr 없이 VS Code만 있는 PC에서는 vscode)
+# 예) install.bat vscode   또는   install.ps1 -RemoteHost herdr -Folders 'D:\작업'
 # 그다음 자동 시작·PC 제어 스크립트를 %LOCALAPPDATA%\vscode-remote 에 복사하고, 로그인할 때 창 없이 실행하도록 시작프로그램에 등록한다.
 # 원격 서버는 127.0.0.1:7788 에서만 듣고, tailscale serve 로 내 tailnet 기기에만 공개된다.
 # tailscale funnel(인터넷 전체 공개)은 쓰지 않는다.
@@ -21,23 +22,26 @@ $CodeExe = Join-Path $env:LOCALAPPDATA 'Programs\Microsoft VS Code\Code.exe'
 $HerdrExe = Join-Path $env:LOCALAPPDATA 'Programs\herdr-app\herdr-app.exe'
 $ModeFile = Join-Path $RemoteDir 'mode.json'
 
+$HasExtension = Test-Path (Join-Path $ExtDir 'extension.js')
 $Mode = $null
 if (Test-Path -LiteralPath $ModeFile) { try { $Mode = Get-Content -LiteralPath $ModeFile -Raw -Encoding UTF8 | ConvertFrom-Json } catch {} }
 if ($RemoteHost -eq 'auto') {
-    $RemoteHost = if ($Mode -and $Mode.host -in 'vscode', 'herdr') { $Mode.host } elseif (Test-Path $CodeExe) { 'vscode' } elseif (Test-Path $HerdrExe) { 'herdr' } else { 'vscode' }
+    $RemoteHost = if ($Mode -and $Mode.host -in 'vscode', 'herdr') { $Mode.host }
+        elseif ($HasExtension) { 'vscode' } # 방식을 적어 두기 전 버전에서 업데이트하는 경우
+        elseif ((Test-Path $CodeExe) -and -not (Test-Path $HerdrExe)) { 'vscode' }
+        else { 'herdr' }
 }
 if (-not $Folders.Count -and $Mode -and $Mode.folders) { $Folders = @($Mode.folders) }
 $Herdr = $RemoteHost -eq 'herdr'
 $StartupVbs = Join-Path $StartupDir $(if ($Herdr) { 'HerdrRemoteAutoStart.vbs' } else { 'VSCodeRemoteAutoStart.vbs' })
 $OtherVbs = Join-Path $StartupDir $(if ($Herdr) { 'VSCodeRemoteAutoStart.vbs' } else { 'HerdrRemoteAutoStart.vbs' })
-$HasExtension = Test-Path (Join-Path $ExtDir 'extension.js')
 
 Write-Host ''
 Write-Host "=== 아이폰 PC 원격 (Tailscale) 설치 - $(if ($Herdr) { 'Herdr' } else { 'VS Code' }) 방식 ===" -ForegroundColor Cyan
 
 # 0. 사전 확인
 if ($Herdr) {
-    if (-not (Test-Path $HerdrExe)) { Write-Host "[주의] Herdr 를 찾지 못했습니다: $HerdrExe" -ForegroundColor Yellow }
+    if (-not (Test-Path $HerdrExe)) { Write-Host "[주의] Herdr 를 찾지 못했습니다. https://herdr.dev 에서 설치하세요. (VS Code 로 쓰려면 install.bat vscode)" -ForegroundColor Yellow }
     if (-not (Get-Command node -ErrorAction SilentlyContinue)) { throw 'Herdr 방식은 Node.js 가 있어야 합니다. https://nodejs.org 에서 설치한 뒤 다시 실행하세요.' }
 } elseif (-not (Test-Path $CodeExe)) {
     Write-Host "[주의] VS Code 를 찾지 못했습니다: $CodeExe" -ForegroundColor Yellow
@@ -131,13 +135,22 @@ Write-Host "[3/3] 로그인 시 자동 실행 등록: $StartupVbs" -ForegroundCo
 
 if ($Herdr) {
     # 지금 바로 켠다. 이 창을 닫아도 꺼지지 않게 탐색기를 거쳐 띄운다.
+    $StateFile = Join-Path $RemoteDir 'state.json'
+    $Since = Get-Date
     Start-Process explorer.exe -ArgumentList "`"$StartupVbs`""
+    Write-Host '원격을 켜는 중입니다. 1분쯤 걸릴 수 있습니다...'
+    $Url = ''
+    for ($i = 0; $i -lt 90 -and -not $Url; $i++) {
+        Start-Sleep -Seconds 1
+        if ((Test-Path -LiteralPath $StateFile) -and (Get-Item -LiteralPath $StateFile).LastWriteTime -ge $Since) { try { $Url = (Get-Content -LiteralPath $StateFile -Raw -Encoding UTF8 | ConvertFrom-Json).padUrl } catch {} }
+    }
     Write-Host ''
     Write-Host '=== 설치 완료. 다음 순서로 마무리하세요 ===' -ForegroundColor Cyan
-    Write-Host ' 1) VS Code 가 켜져 있었다면 끕니다. 이제 원격에는 쓰이지 않습니다.'
-    Write-Host ' 2) 다음부터는 로그인하면 Herdr 와 원격이 함께 켜집니다.'
-    Write-Host " 3) 30초쯤 뒤 $RemoteDir\state.json 에 접속 주소(https://<PC이름>.<tailnet>.ts.net)가 적힙니다."
-    Write-Host ' 4) 아이폰에 Tailscale 앱을 같은 계정으로 로그인 → 사파리에서 주소 열기 → 홈 화면에 추가'
+    if ($Url) { Write-Host " 1) 접속 주소: $Url" -ForegroundColor Green }
+    else { Write-Host " 1) 접속 주소를 아직 받지 못했습니다. Tailscale 로그인을 확인하세요. 주소는 $StateFile 에 적힙니다." -ForegroundColor Yellow }
+    Write-Host ' 2) 아이폰에 Tailscale 앱을 같은 계정으로 로그인 → 사파리에서 주소 열기 → 홈 화면에 추가'
+    Write-Host ' 3) 다음부터는 PC에 로그인하면 Herdr 와 원격이 함께 켜집니다.'
+    if ($HasExtension) { Write-Host ' 4) VS Code 가 켜져 있으면 끕니다. 이제 원격에는 쓰이지 않습니다.' }
     Write-Host ' (선택) 관리자 권한 창에서도 클릭되게 하려면: admin\install-admin-remote.ps1 실행 (UAC 1회)'
     Write-Host ''
     return
