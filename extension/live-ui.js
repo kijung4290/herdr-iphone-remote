@@ -26,6 +26,9 @@
   let view = { zoom: 1, x: 0, y: 0 };
   let cursor = { x: 0, y: 0 };
   let focus = null; // 마지막으로 누른 자리(PC 픽셀). 글자를 치는 동안 이곳이 보이게 한다.
+  let placed = false; // 패드 방식에서 커서를 끌어다 맞춰 둔 상태. 누르면 풀린다.
+  let seen = cursor, held = 0; // PC가 알려 준 커서 자리, 누른 자리를 먼저 보여 주는 동안의 끝 시각
+  let grip = { x: 0, y: 0 }; // 커서를 잡고 밀 때 손가락과 커서 사이의 간격
   let noticeTimer = null, locked = false;
 
   function send(message) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(message)); }
@@ -86,6 +89,7 @@
     }
     if (m.locked !== undefined) { locked = m.locked; notice(locked ? LOCKED : ''); }
     if (m.barred !== undefined) showBarred(m.barred);
+    if (m.barred || m.blocked) { held = 0; cursor = seen; layout(); } // 실제로는 커서가 안 움직였다
     if (m.blocked) clickAsAdmin();
   }
 
@@ -143,7 +147,8 @@
     const images = await Promise.all(parts);
     if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; startView = true; }
     images.forEach(p => { ctx.drawImage(p.image, p.x, p.y); p.image.close(); });
-    cursor = { x: v.getInt16(5, true), y: v.getInt16(7, true) };
+    seen = { x: v.getInt16(5, true), y: v.getInt16(7, true) };
+    if (performance.now() > held) cursor = seen;
     if (startView) { startView = false; firstView(); }
     if (count) retry = 0; // 화면이 실제로 와야 연결된 것이다
     if (count && !locked && $('liveNotice').textContent.includes('연결')) notice('');
@@ -157,24 +162,25 @@
     const tall = stage.clientHeight / (canvas.height * fit());
     view = { zoom: coarse && tall > 1.6 ? Math.min(2.4, tall) : 1, x: 0, y: 0 };
     focus = null;
+    placed = false;
+    held = 0;
+    cursor = seen;
     const scale = fit() * view.zoom, inside = cursor.x >= 0 && cursor.x < canvas.width && cursor.y >= 0 && cursor.y < canvas.height;
     const at = inside ? cursor : { x: canvas.width / 2, y: canvas.height / 2 };
     view.x = stage.clientWidth / 2 - at.x * scale;
     view.y = stage.clientHeight / 2 - at.y * scale;
   }
   let typingAt = null; // 키보드가 막 올라왔을 때만 잠깐 쓴다 (그 뒤에는 손으로 밀 수 있어야 한다)
-  function showTypingSpot() { typingAt = focus; layout(); typingAt = null; }
+  function showTypingSpot() { typingAt = placed ? cursor : focus; layout(); typingAt = null; }
   function fit() { return canvas.width ? Math.min(stage.clientWidth / canvas.width, stage.clientHeight / canvas.height) : 1; }
   const clamp = (n, a, b) => Math.max(a, Math.min(b, n));
   function layout() {
     const scale = fit() * view.zoom, w = canvas.width * scale, h = canvas.height * scale;
     const sw = stage.clientWidth, sh = stage.clientHeight;
-    // 터치패드 방식에서는 확대한 화면이 커서를 따라간다
-    const follow = pad ? cursor : typingAt;
-    if (follow && view.zoom > 1 && !gesture.pinching) {
-      const cx = view.x + follow.x * scale, cy = view.y + follow.y * scale, mx = sw * 0.22, my = sh * 0.22;
-      if (cx < mx) view.x += mx - cx; else if (cx > sw - mx) view.x -= cx - (sw - mx);
-      if (cy < my) view.y += my - cy; else if (cy > sh - my) view.y -= cy - (sh - my);
+    if (typingAt && view.zoom > 1 && !gesture.pinching) { // 글자를 치는 자리가 키보드에 가리지 않게
+      const cx = view.x + typingAt.x * scale, cy = view.y + typingAt.y * scale, mx = sw * 0.22, my = sh * 0.22;
+      view.x += Math.max(0, mx - cx) - Math.max(0, cx - (sw - mx));
+      view.y += Math.max(0, my - cy) - Math.max(0, cy - (sh - my));
     }
     view.x = w <= sw ? (sw - w) / 2 : clamp(view.x, sw - w, 0);
     view.y = h <= sh ? (sh - h) / 2 : clamp(view.y, sh - h, 0);
@@ -186,7 +192,12 @@
     const r = stage.getBoundingClientRect(), scale = fit() * view.zoom;
     return [clamp((clientX - r.left - view.x) / (canvas.width * scale), 0, 1), clamp((clientY - r.top - view.y) / (canvas.height * scale), 0, 1)];
   }
-  function moveTo(e) { const p = toScreen(e.clientX, e.clientY); send(['m', p[0], p[1]]); }
+  function moveTo(e) { const p = toScreen(e.clientX, e.clientY); send(['m', p[0], p[1]]); showCursor(p); }
+  // PC가 답하기를 기다리지 않고 커서를 먼저 그린다. 잠깐 동안 도착하는 옛 자리는 무시한다.
+  function showCursor(p) { cursor = { x: p[0] * canvas.width, y: p[1] * canvas.height }; held = performance.now() + 300; layout(); }
+  function cursorSpot() { const r = stage.getBoundingClientRect(), scale = fit() * view.zoom; return { x: r.left + view.x + cursor.x * scale, y: r.top + view.y + cursor.y * scale }; }
+  // 손가락 자리(잡고 있으면 그 간격만큼 뗀 자리)로 커서를 옮긴다. 손가락이 움직인 만큼 커서도 화면에서 똑같이 움직인다.
+  function follow(x, y) { moveTo({ clientX: x + grip.x, clientY: y + grip.y }); }
 
   // 아이폰 키보드가 올라오면 보이는 만큼만 쓴다
   function resize() {
@@ -213,7 +224,7 @@
   function combo(codes) { codes.forEach(c => send(['k', c, 1])); codes.slice().reverse().forEach(c => send(['k', c, 0])); }
   // button: 0 왼쪽, 1 오른쪽, 2 가운데
   function click(button, times) {
-    const at = pad || !focus ? cursor : focus;
+    const at = placed || !focus ? cursor : focus;
     lastClick = { x: clamp(at.x / canvas.width, 0, 1), y: clamp(at.y / canvas.height, 0, 1), button, at: Date.now() };
     withMods(() => { for (let i = 0; i < (times || 1); i++) { send(['b', button, 1]); send(['b', button, 0]); } });
   }
@@ -222,19 +233,45 @@
   const TAP_SLOP = 11; // 이만큼은 흔들려도 누른 것으로 본다
   const touches = new Map();
   const gesture = { kind: 'done', pinching: false, start: 0, timer: null, held: false, second: false, base: null, last: null };
-  let lastTap = null, wheelX = 0, wheelY = 0, restX = 0, restY = 0;
+  let lastTap = null, wheelX = 0, wheelY = 0;
   function center() { const p = Array.from(touches.values()); return { x: (p[0].x + p[1].x) / 2, y: (p[0].y + p[1].y) / 2, d: Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y) }; }
-  function dropHeld() { if (gesture.held) { send(['b', 0, 0]); gesture.held = false; } }
-  function pointAt(x, y) { const p = toScreen(x, y); send(['m', p[0], p[1]]); focus = { x: p[0] * canvas.width, y: p[1] * canvas.height }; }
+  function dropHeld() { dot.className = ''; if ($('liveRing').classList.contains('hold')) $('liveRing').className = ''; if (gesture.held) { send(['b', 0, 0]); gesture.held = false; } }
+  function pointAt(x, y) { const p = toScreen(x, y); send(['m', p[0], p[1]]); focus = { x: p[0] * canvas.width, y: p[1] * canvas.height }; placed = false; showCursor(p); }
+  // 만진 자리로 커서를 옮긴다. 끌어서 맞춰 둔 커서를 누른 것이면 그대로 두고 false를 돌려준다.
+  const NEAR = 32;
+  function aim(x, y) {
+    const c = cursorSpot();
+    if (placed && Math.hypot(x - c.x, y - c.y) <= NEAR) { grip = { x: c.x - x, y: c.y - y }; return false; }
+    grip = { x: 0, y: 0 };
+    pointAt(x, y);
+    return true;
+  }
+  // 커서를 옮기거나 끌다가 확대한 화면의 끝에 닿으면 화면을 밀어 준다. 처음부터 끝에 있던 것은 그쪽으로 더 갈 때만 센다.
+  const EDGE = 40;
+  let edgeTimer = null;
+  function edgePan() {
+    const sliding = gesture.kind === 'drag' || (pad && gesture.kind === 'move'), t = touches.values().next().value;
+    if (!sliding || !t || touches.size !== 1) { clearInterval(edgeTimer); edgeTimer = null; return; }
+    const r = stage.getBoundingClientRect(), push = (near, went) => near < EDGE && went > 12 ? Math.min(12, (EDGE - near) / 3) : 0;
+    const x = view.x, y = view.y;
+    view.x += push(t.x - r.left, gesture.sx - t.x) - push(r.right - t.x, t.x - gesture.sx);
+    view.y += push(t.y - r.top, gesture.sy - t.y) - push(r.bottom - t.y, t.y - gesture.sy);
+    layout();
+    if (Math.abs(view.x - x) > 0.5 || Math.abs(view.y - y) > 0.5) follow(t.x, t.y);
+  }
+  function slide(x, y) { follow(x, y); if (!edgeTimer) edgeTimer = setInterval(edgePan, 30); }
   function ring(x, y, hold) {
     const r = $('liveRing'), b = stage.getBoundingClientRect();
     r.className = '';
     void r.offsetWidth; // 같은 자리를 또 눌러도 표시가 다시 나오게
     r.style.left = (x - b.left) + 'px'; r.style.top = (y - b.top) + 'px';
-    r.className = hold ? 'hold' : 'tap';
+    const mid = x - b.left; r.style.setProperty('--shift', (clamp(mid, 112, Math.max(112, b.width - 112)) - mid) / 1.35 + 'px'); // 설명이 화면 옆으로 잘리지 않게
+    r.className = hold ? 'hold' + (y - b.top < 90 ? ' low' : '') : 'tap';
   }
   function scrollBy(dx, dy) {
-    wheelX -= dx * 3; wheelY += dy * 3;
+    // 화면에 보이는 크기에 맞춰, 손가락이 간 만큼 PC 화면의 글도 비슷하게 따라오게 한다
+    const k = clamp(1.3 / (fit() * view.zoom), 2, 7);
+    wheelX -= dx * k; wheelY += dy * k;
     const x = Math.trunc(wheelX / 20) * 20, y = Math.trunc(wheelY / 20) * 20;
     if (x || y) { send(['w', x, y]); wheelX -= x; wheelY -= y; }
   }
@@ -258,8 +295,8 @@
       flush(); // 치던 글자를 먼저 넣고 자리를 옮긴다
       Object.assign(gesture, { kind: '', start: Date.now(), pinching: false, aimed: false, sx: e.clientX, sy: e.clientY });
       gesture.second = !!lastTap && Date.now() - lastTap.at < 350 && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 36;
-      wheelX = wheelY = restX = restY = 0;
-      gesture.timer = setTimeout(() => { if (gesture.kind === '' && touches.size === 1) { gesture.kind = 'hold'; ring(e.clientX, e.clientY, true); } }, 420);
+      wheelX = wheelY = 0;
+      gesture.timer = setTimeout(() => { if (gesture.kind === '' && touches.size === 1) { gesture.kind = 'hold'; ring(e.clientX, e.clientY, true); } }, 350);
     } else if (touches.size === 2) {
       dropHeld();
       gesture.kind = 'two';
@@ -271,7 +308,9 @@
 
   function startDrag() {
     gesture.kind = 'drag';
-    if (!pad) pointAt(gesture.sx, gesture.sy);
+    aim(gesture.sx, gesture.sy);
+    $('liveRing').className = '';
+    dot.className = 'grab';
     gesture.held = true;
     send(['b', 0, 1]);
   }
@@ -288,15 +327,9 @@
       clearTimeout(gesture.timer);
       // 길게 누른 뒤, 또는 두 번째 탭에서 움직이면 잡고 끌기
       if (gesture.kind === 'hold' || gesture.second) startDrag(); else gesture.kind = 'move';
+      if (pad && gesture.kind === 'move') { aim(gesture.sx, gesture.sy); placed = true; dot.className = 'slide'; }
     }
-    if (pad) {
-      // 천천히 움직이면 정밀하게, 빠르게 움직이면 멀리
-      const speed = Math.hypot(dx, dy), gain = (0.9 + Math.min(2.4, speed / 7)) / Math.max(0.5, Math.min(1.6, fit() * view.zoom * 1.6));
-      restX += dx * gain; restY += dy * gain;
-      const ix = Math.trunc(restX), iy = Math.trunc(restY);
-      if (ix || iy) { send(['r', ix, iy]); restX -= ix; restY -= iy; }
-    } else if (gesture.kind === 'drag') moveTo(e);
-    else panOrScroll(dx, dy);
+    if (pad || gesture.kind === 'drag') slide(t.x, t.y); else panOrScroll(dx, dy);
   }
 
   function twoFingers() {
@@ -306,7 +339,7 @@
       if (spread < 14 && slide < 10) return;
       gesture.pinching = spread > slide;
       gesture.scrolling = !gesture.pinching;
-      if (gesture.scrolling && !pad) pointAt(b.x, b.y);
+      if (gesture.scrolling) aim(b.x, b.y); // 손가락 아래 창이 스크롤되게
       gesture.last = c;
     }
     if (gesture.pinching) { // 벌리면 확대, 벌린 채 움직이면 화면 이동
@@ -331,15 +364,17 @@
       return;
     }
     gesture.kind = 'done';
-    if (kind === 'drag') { dropHeld(); return; }
+    dropHeld();
+    if (kind === 'drag') return;
     if (cancelled || kind === 'move' || kind === 'done') return;
     // Windows는 두 클릭이 4픽셀 안이어야 더블클릭으로 본다. 손가락은 그만큼 정확할 수 없으므로 두 번째는 첫 자리를 그대로 쓴다.
     const again = gesture.second && kind !== 'hold';
     const spot = again ? lastTap : { x: gesture.sx, y: gesture.sy };
-    if (!pad && !again) pointAt(spot.x, spot.y);
-    ring(spot.x, spot.y);
-    click(kind === 'hold' ? 1 : 0);
-    lastTap = kind === 'hold' ? null : { x: spot.x, y: spot.y, at: Date.now() };
+    const moved = again || aim(spot.x, spot.y), mark = moved ? spot : cursorSpot();
+    ring(mark.x, mark.y);
+    const right = kind === 'hold' && Date.now() - gesture.start > 500; // 조금 오래 누른 정도는 그냥 클릭
+    click(right ? 1 : 0);
+    lastTap = right ? null : { x: spot.x, y: spot.y, at: Date.now() };
     if (root.classList.contains('typing')) resetKeys(); // 다른 칸을 눌렀으니 앞에 친 글자는 더 고치지 않는다
   }
   // 화면이나 단추를 눌러도 아이폰 키보드가 내려가지 않게 한다
@@ -411,7 +446,7 @@
     e.preventDefault();
     send(['k', code, 0]);
   }, true);
-  function forget() { down.clear(); pressed = 0; mods.clear(); touches.clear(); gesture.held = false; gesture.kind = 'done'; clearTimeout(gesture.timer); showMods(); }
+  function forget() { down.clear(); pressed = 0; mods.clear(); touches.clear(); gesture.held = false; gesture.kind = 'done'; clearTimeout(gesture.timer); dot.className = $('liveRing').className = ''; showMods(); }
   window.addEventListener('blur', () => { if (opened) { send(['x']); down.clear(); pressed = 0; } });
 
   // 한 번에 너무 긴 글은 PC가 받지 않으므로 나눠 보낸다
@@ -571,6 +606,7 @@
   }, { id: 'liveMore' }).setAttribute('aria-pressed', 'false');
   addButton('liveMainBar', '', () => {
     pad = !pad;
+    placed = false;
     try { localStorage.setItem('live_pad', pad ? '1' : '0'); } catch (_) {}
     showPad();
     help();
@@ -583,11 +619,10 @@
   $('livePad').hidden = !coarse && !navigator.maxTouchPoints;
   $('liveFull').hidden = coarse || !root.requestFullscreen;
 
-  function showPad() { $('livePad').textContent = pad ? '패드' : '누르기'; layout(); }
+  function showPad() { $('livePad').textContent = pad ? '밀면 커서' : '밀면 화면'; layout(); }
   let helping = false; // 도움말이 떠 있으면 화면을 건드리는 순간 치운다
   function help() {
-    if (coarse) notice(pad ? '밀기: 커서 이동\n톡 치기: 클릭\n두 손가락: 스크롤·확대\n길게 누르기: 우클릭\n길게 누른 뒤 끌기: 드래그'
-      : '누르기: 클릭\n밀기: 화면 이동\n두 손가락: 스크롤·확대\n길게 누르기: 우클릭\n길게 누른 뒤 끌기: 드래그', 5000);
+    if (coarse) notice('누르기: 그 자리 클릭\n꾹 눌러 잡고 끌기: 창·파일 옮기기\n꾹 눌렀다 떼기: 우클릭\n밀기: ' + (pad ? '커서 옮기기' : '화면 이동') + '\n두 손가락: 스크롤·확대', 5000);
     helping = coarse;
   }
 

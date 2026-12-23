@@ -6,6 +6,9 @@
 #liveCanvas { position: absolute; left: 0; top: 0; transform-origin: 0 0; -webkit-touch-callout: none; }
 #liveDotCursor { position: absolute; left: -9px; top: -9px; width: 18px; height: 18px; border: 3px solid #fff; border-radius: 50%; background: #0a84ff; box-shadow: 0 0 0 1px rgba(0,0,0,.35); pointer-events: none; }
 #liveStage.mouse #liveDotCursor { display: none; }
+/* 손가락에 가려도 보이게 둘레를 넓게 비춘다. 잡고 끄는 동안에는 주황색. */
+#liveDotCursor.slide { box-shadow: 0 0 0 1px rgba(0,0,0,.35), 0 0 0 16px rgba(10,132,255,.28); }
+#liveDotCursor.grab { background: #ff9f0a; box-shadow: 0 0 0 1px rgba(0,0,0,.35), 0 0 0 20px rgba(255,159,10,.42); }
 /* 위쪽은 아이폰 노치·시계에 가리므로 가운데에 둔다 */
 #liveNotice { position: absolute; left: 16px; right: 16px; top: 50%; transform: translateY(-50%); width: fit-content; max-width: 420px; margin: 0 auto; padding: 14px 18px; border-radius: 14px; background: rgba(32,34,39,.94); font-size: 15px; line-height: 1.6; text-align: center; white-space: pre-line; word-break: keep-all; overflow-wrap: anywhere; pointer-events: none; }
 #liveNotice[hidden] { display: none; }
@@ -19,6 +22,7 @@
 #live.typing .live-bar:last-of-type { padding-bottom: 8px; }
 .live-bar[hidden] { display: none; }
 .live-bar button { flex: none; min-width: 46px; min-height: 44px; padding: 0 13px; border-radius: 10px; background: #353840; color: #f2f3f5; font-size: 14px; font-weight: 600; white-space: nowrap; }
+#liveMainBar button { padding: 0 10px; }
 .live-bar button[aria-pressed="true"] { background: #2f7de1; color: #fff; }
 .live-bar button.exit { margin-left: auto; background: #5a2a2d; }
 .live-bar button[hidden] { display: none; }
@@ -33,6 +37,9 @@
 #liveRing { position: absolute; width: 44px; height: 44px; margin: -22px 0 0 -22px; border: 2px solid #0a84ff; border-radius: 50%; opacity: 0; pointer-events: none; }
 #liveRing.tap { animation: live-tap 0.35s ease-out; }
 #liveRing.hold { opacity: 1; background: rgba(10, 132, 255, 0.25); transform: scale(1.35); }
+/* 손가락 위쪽에 무엇을 할 수 있는지 알려 준다. 화면 위 끝에서는 아래에 보인다. */
+#liveRing.hold::after { content: '잡음 · 끌면 이동, 떼면 우클릭'; position: absolute; left: 50%; bottom: 58px; transform: translateX(calc(-50% + var(--shift, 0px))) scale(0.74); padding: 7px 12px; border-radius: 9px; background: rgba(32, 34, 39, 0.94); color: #fff; font-size: 14px; font-weight: 600; white-space: nowrap; }
+#liveRing.hold.low::after { bottom: auto; top: 58px; }
 @keyframes live-tap { from { opacity: 1; transform: scale(0.5); } to { opacity: 0; transform: scale(1.2); } }
 @media (prefers-reduced-motion: reduce) { #liveRing.tap { animation-duration: 0.01s; } }
 .live-open-btn { width: 100%; min-height: 46px; margin-top: 8px; border-radius: 12px; background: var(--accent-fill); color: var(--blue); box-shadow: inset 0 0 0 1px var(--accent-stroke); font-size: 15px; font-weight: 650; }
