@@ -169,7 +169,9 @@ class AgentWorkspace {
     const envId = term.creationOptions && term.creationOptions.env && term.creationOptions.env.REMOTE_SESSION_ID;
     // 가져온 작업은 이름이 흔해서(pwsh 등) 이름으로 맞추지 않고 pid로만 맞춘다
     const restored = this.store.sessions.find(s => s.id === envId || (!s.adopted && s.terminalName && (s.terminalName === term.name || s.terminalName === term.creationOptions?.name)));
+    if (term.herdrId) this.pidOf(term);
     if (restored) id = restored.id;
+    else if (term.herdrId) id = `terminal-h-${term.herdrId}`; // Herdr 주소는 PC를 다시 켜도 그대로다
     else {
       const pid = this.pidOf(term);
       if (pid === undefined) return null;
@@ -193,10 +195,11 @@ class AgentWorkspace {
   liveAgents() {
     const byTerm = new Map();
     try {
-      const shells = this.vscode.window.terminals.map(t => this.pids.get(t)).filter(Boolean);
+      const pidOf = t => Number.isInteger(t.pid) ? t.pid : this.pids.get(t);
+      const shells = this.vscode.window.terminals.map(pidOf).filter(Boolean);
       const live = this.records.liveByShell(shells);
       for (const t of this.vscode.window.terminals) {
-        const hit = live.get(this.pids.get(t));
+        const hit = live.get(pidOf(t));
         if (hit) byTerm.set(t, { provider: 'claude', sessionId: hit.sessionId, status: hit.status, title: this.records.claudeTitle(hit.sessionId) });
       }
     } catch (_) {}
@@ -216,7 +219,9 @@ class AgentWorkspace {
     const taskIds = new Set(this.store.sessions.map(s => s.id));
     const terminals = this.vscode.window.terminals.map((t, index) => ({
       id: this.idFor(t), index, ...this.named(this.idFor(t), t.name), active: t === this.vscode.window.activeTerminal,
-      cwd: cwdOf(t), agent: live.get(t) || null
+      cwd: cwdOf(t), ...(t.space ? { space: t.space } : {}),
+      // Herdr는 에이전트가 직접 알린 상태를 준다. 대화 번호는 기록 파일에서 찾은 것을 함께 쓴다.
+      agent: t.agentInfo ? { ...live.get(t), ...t.agentInfo } : live.get(t) || null
     })).filter(t => t.id).map(t => ({ ...t, task: taskIds.has(t.id) }));
     return {
       agents: this.store.agents,
@@ -287,7 +292,7 @@ class AgentWorkspace {
     let term;
     try {
       term = this.vscode.window.createTerminal({
-        name: session.terminalName, cwd,
+        name: session.terminalName, title, cwd,
         env: buildTerminalEnv(id)
       });
       this.termIds.set(term, id);
@@ -300,6 +305,16 @@ class AgentWorkspace {
       throw e;
     }
     return session;
+  }
+
+  // Herdr는 터미널을 띄우는 데 1~2초 걸린다. 실패하면 빈 작업을 남기지 않고 이유를 알린다.
+  async whenReady(id) {
+    const term = this.bindings.get(id);
+    try { await term?.ready; }
+    catch (e) {
+      this.commit(() => { this.store.sessions = this.store.sessions.filter(s => s.id !== id); });
+      throw e;
+    }
   }
 
   // 이미 열려 있는 터미널을 작업실 작업으로 등록한다. 터미널에는 아무것도 입력하지 않는다.
@@ -357,7 +372,7 @@ class AgentWorkspace {
   // 작업으로 등록하지 않은 터미널에 붙인 이름. pid로 만든 ID는 PC를 다시 켜면 다른 터미널이 될 수 있어 그 전 이름은 쓰지 않는다.
   named(id, name) {
     const saved = this.store.names && Object.hasOwn(this.store.names, id || '') ? this.store.names[id] : null;
-    if (!saved || (id.startsWith('terminal-') && saved.at < Date.now() - os.uptime() * 1000)) return { name };
+    if (!saved || (id.startsWith('terminal-p') && saved.at < Date.now() - os.uptime() * 1000)) return { name };
     return { name: saved.name, renamed: true };
   }
 
@@ -384,6 +399,7 @@ class AgentWorkspace {
     const session = this.store.sessions.find(s => s.id === id);
     // 새 작업의 탭 이름에는 번호를 남긴다. 확장이 다시 켜졌을 때 이 이름으로 작업을 찾는다.
     const name = !session ? this.named(id, term.name).name : session.adopted ? session.title : `${session.agentName} · ${session.title} [${id.slice(0, 8)}]`;
+    if (term.rename) return term.rename(session ? session.title : name).catch(() => false);
     const window = this.vscode.window, before = window.activeTerminal;
     const until = async ok => { for (let i = 0; i < 40 && !ok(); i++) await new Promise(r => setTimeout(r, 25)); return ok(); };
     try {
@@ -400,7 +416,7 @@ class AgentWorkspace {
 
   // 안에서 돌던 프로그램도 함께 끝난다. 확인은 화면에서 받는다.
   close(id) {
-    this.resolve(id).dispose();
+    return this.resolve(id).dispose();
   }
 
   dropName(id) {
@@ -454,8 +470,9 @@ class AgentWorkspace {
   }
 
   // 알림이 온 작업이 떠 있는 터미널 ID. 작업 번호가 없으면 실행 중인 Claude 대화 번호로 찾는다.
-  openTerminalFor(sessionId, agentSession) {
+  openTerminalFor(sessionId, agentSession, herdrId) {
     this.sync();
+    if (herdrId) for (const [id, term] of this.bindings) if (term.herdrId === herdrId) return id;
     if (sessionId && this.bindings.has(sessionId)) return sessionId;
     if (agentSession) for (const [term, live] of this.liveAgents()) if (live.sessionId === agentSession) return this.idFor(term) || '';
     return '';

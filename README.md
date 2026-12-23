@@ -1,15 +1,15 @@
-# 아이폰 ↔ VS Code 원격 리모컨 (Tailscale 전용)
+# 아이폰 ↔ VS Code·Herdr 원격 리모컨 (Tailscale 전용)
 
-밖에서 아이폰으로 PC의 VS Code를 이어서 쓰기 위한 도구입니다.
-아이폰 사파리에서 PC 화면(모니터 1·2)을 보고 터치로 클릭하고, VS Code 터미널에서 돌아가는 클로드·코덱스 같은 AI 에이전트에 바로 입력할 수 있습니다.
+밖에서 아이폰으로 PC의 터미널과 화면을 이어서 쓰기 위한 도구입니다. **VS Code 방식**과, VS Code 없이 가볍게 도는 **[Herdr 방식](docs/Herdr로_쓰기.md)** 중에 고를 수 있습니다.
+아이폰 사파리에서 PC 화면(모니터 1·2)을 보고 터치로 클릭하고, 터미널에서 돌아가는 클로드·코덱스 같은 AI 에이전트에 바로 입력할 수 있습니다.
 
 ## 주요 기능
 - **PC 화면 보기·터치 클릭**: 모니터 1·2 전환, 확대, 길게 눌러 우클릭·더블클릭, 두 점 터치로 일부 선택·복사
 - **🖱️ 직접 조작**: 실시간 화면을 보며 터치·마우스·키보드로 바로 조작, 한글 입력, 터치패드 방식, 확대 ([자세히](docs/직접_조작.md))
 - **💬 채팅 보기**: 고른 작업의 터미널 내용을 사진이 아닌 글자로 휴대폰 폭에 맞춰 보기 (끊긴 문장 잇기, 옆 대시보드 접기), 길게 눌러 복사 ([자세히](docs/작업실_기능.md#-채팅-보기))
-- **VS Code 터미널 입력**: 열린 터미널 선택, 자주 쓰는 명령 버튼(`/resume`, `/model` 등), 키패드·빠른 키(Enter·방향키·Ctrl+C·마우스 휠)
+- **터미널 입력**: 열린 터미널 선택, 자주 쓰는 명령 버튼(`/resume`, `/model` 등), 키패드·빠른 키(Enter·방향키·Ctrl+C·마우스 휠)
 - **AI 작업실**: 클로드·코덱스·안티그래비티·OpenCode 실행, 작업별 세션·메모, 다른 에이전트로 이어 맡기기, 이전 Claude·Codex 대화 이어서 열기 ([자세히](docs/작업실_기능.md))
-- **열려 있는 터미널 함께 보기**: PC의 VS Code 터미널을 작업실에서 바로 선택. Herdr를 쓰면 Herdr 터미널도 함께 표시
+- **열려 있는 터미널 함께 보기**: PC에 열린 VS Code 터미널과 Herdr 터미널을 작업실에서 바로 선택
 - **옮기기**: PC 탐색기에서 Shift+오른쪽 클릭으로 보내면 아이폰 알림으로 받기, 작업 폴더에서 골라 받기, 복사한 글 주고받기, 기기의 파일을 PC로 보내기 ([자세히](docs/옮기기.md))
 - **📋 복사 기록**: PC에서 복사한 글을 모아 휴대폰에 복사하거나 PC에 다시 붙여넣기 (켜야 동작, [자세히](docs/옮기기.md#pc에서-복사한-기록))
 - **📎 사진·파일 붙이기**: 휴대폰 사진이나 문서를 골라 클로드·코덱스에게 바로 보내기 ([자세히](docs/작업실_기능.md#사진파일-붙이기와-알림))
@@ -26,13 +26,15 @@ VS Code 확장이 PC 안(`127.0.0.1:7788`)에 서버를 띄우고, `tailscale se
                                         │  tailscale serve (tailnet only)
                                         ▼
                               http://127.0.0.1:7788
-                       VS Code 확장 (꺼져 있으면 standalone-server.js)
+              VS Code 확장 (꺼져 있으면 standalone-server.js)
+              또는 숨은 서버 + Herdr (herdr-server.js)
 ```
 
 > `tailscale funnel`은 인터넷 전체에 공개되므로 쓰지 않습니다.
 
 ## 준비물
-- Windows 10/11, VS Code (사용자 설치판)
+- Windows 10/11
+- VS Code(사용자 설치판), 또는 [Herdr](https://herdr.dev)와 Node.js 22 이상
 - Tailscale 계정 (PC·아이폰 같은 계정)
 
 ## 1. Tailscale 준비 (처음 한 번)
@@ -44,7 +46,7 @@ VS Code 확장이 PC 안(`127.0.0.1:7788`)에 서버를 띄우고, `tailscale se
 
 ## 2. 설치
 1. 이 페이지 위쪽 **Code → Download ZIP**으로 받아 압축을 풉니다. (또는 `git clone`)
-2. **`install.bat`을 더블클릭**합니다.
+2. **`install.bat`을 더블클릭**합니다. VS Code 없이 쓰려면 명령 창에서 `install.bat herdr`를 실행하고 [Herdr로 쓰기](docs/Herdr로_쓰기.md)를 따릅니다. 아래는 VS Code 방식입니다.
    - Node.js가 있으면 푸시 알림(`web-push`)·채팅 보기(`@xterm/headless`) 라이브러리도 자동 설치합니다. 없어도 원격 제어는 됩니다.
    - 채팅 보기용으로 `%USERPROFILE%\.vscode\argv.json`에 `"enable-proposed-api": ["custom.ai-terminal-studio"]` 한 줄을 넣습니다. (VS Code 제안 API를 이 확장에만 허용)
    - 확장 → `%USERPROFILE%\.vscode\extensions\custom.ai-terminal-studio-1.0.0\`
@@ -95,15 +97,17 @@ notify = ["node", "C:/Users/<사용자>/AppData/Local/vscode-remote/notify-hook.
 | | `mobile-page.js` | 아이폰 화면(HTML) |
 | | `agent-workspace.js`, `workspace-ui.*` | 에이전트·작업 세션 관리 |
 | | `agent-sessions.js` | 이전 대화 목록, 실행 중인 Claude 찾기 |
-| | `herdr-terminals.js` | (Herdr가 있을 때) Herdr 터미널 목록·화면·입력 |
+| | `herdr-terminals.js` | (VS Code 방식에서 Herdr도 쓸 때) Herdr 터미널 목록·화면·입력 |
+| | `herdr-server.js`, `herdr-host.js`, `herdr-link.js` | Herdr 방식: 숨은 서버의 시작점, VS Code 대신 답하는 계층, Herdr 연결 |
 | | `live-ui.*`, `live-control.js`, `ws-lite.js` | 직접 조작: 화면, 연결 |
 | | `clip-history.js`, `clip-ui.js` | PC에서 복사한 글의 기록 |
 | | `page-kit.js`, `web-app.js`, `port-watch.js` | 화면 공통 도구, 웹앱·알림 설정, 창 이어받기 |
 | | `remote-guard.js` | 요청이 내 PC·Tailscale 주소에서 왔는지 검사 |
 | | `file-transfer.js`, `transfer-ui.js`, `outbox.js`, `receive-dest.js`, `transfer-error.js` | 옮기기: 파일·폴더·글 주고받기, PC에서 보낸 목록, 저장할 곳 |
 | | `terminal-mirror.js` | 채팅 보기: 터미널 출력을 글자 화면으로 복원 |
-| `remote/` | `auto-start-remote.ps1` | Tailscale 연결 대기 → VS Code 실행 → `tailscale serve --bg 7788` → 주소 저장 |
+| `remote/` | `auto-start-remote.ps1` | Tailscale 연결 대기 → VS Code(또는 Herdr와 서버) 실행 → `tailscale serve --bg 7788` → 주소 저장 |
 | | `standalone-server.js` | VS Code가 꺼져 있을 때 대신 7788을 여는 폴백 서버 |
+| | `server.cmd` | Herdr 방식의 서버를 켜고, 멈추면 다시 켜기 |
 | | `pc-control.ps1` | 화면 캡처, 마우스·키 입력 |
 | | `clipboard-watch.ps1` | 복사한 글 알려 주기 (기록을 켰을 때만 실행) |
 | | `live-control.ps1` | 직접 조작: 바뀐 화면 보내기, 마우스·키 입력 |
@@ -132,7 +136,7 @@ Get-Content "$env:LOCALAPPDATA\vscode-remote\auto-start.log" -Tail 30
 ## 제거
 0. `powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\vscode-remote\explorer-menu.ps1" -Remove` (탐색기 우클릭 메뉴 지우기)
 1. `%USERPROFILE%\.vscode\extensions\custom.ai-terminal-studio-1.0.0` 폴더 삭제 (`argv.json`의 `enable-proposed-api` 줄도 지워도 됩니다)
-2. 시작프로그램의 `VSCodeRemoteAutoStart.vbs` 삭제
+2. 시작프로그램의 `VSCodeRemoteAutoStart.vbs` 삭제. Herdr 방식이면 PC를 다시 시작한 뒤 `%LOCALAPPDATA%\vscode-remote\app` 폴더도 삭제
 3. `tailscale serve reset`
 4. (관리자 도우미를 설치했다면) 작업 스케줄러에서 `VSCodeRemote-InputAgent`, `VSCodeRemote-PressNo` 삭제
 
@@ -142,7 +146,9 @@ Get-Content "$env:LOCALAPPDATA\vscode-remote\auto-start.log" -Tail 30
 - 개인 작업용으로 만든 도구라 환경에 따라 손볼 곳이 있을 수 있습니다.
 
 ## 업데이트
-새 버전을 받아 `install.bat`을 다시 실행하고 VS Code를 껐다 켭니다. 저장한 작업·메모는 그대로 남습니다.
+새 버전을 받아 `install.bat`을 다시 실행하고 VS Code를 껐다 켭니다. 저장한 작업·메모는 그대로 남습니다. Herdr 방식은 저절로 다시 시작하므로 따로 할 일이 없습니다.
+
+**2026-12-23 Herdr 방식 추가:** VS Code 없이 Herdr만으로 쓸 수 있습니다. 기존 사용자는 아무것도 바뀌지 않으며, 옮기려면 `install.bat herdr`를 실행합니다.
 
 **2026-12-23:** VS Code 창을 여러 개 쓸 때 작업 기록이 지워지거나 원격이 끊긴 채 남던 문제를 고쳤습니다. 이전 버전의 자동 시작은 PC에서 실행 중인 `cloudflared`(Cloudflare 터널)를 모두 종료했습니다. 터널을 쓰신다면 꼭 업데이트하세요.
 

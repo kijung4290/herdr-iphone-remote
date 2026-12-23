@@ -3,6 +3,7 @@
     [switch]$NoLaunchCode
 )
 # 아이폰 원격 자동 시작 (Tailscale 전용).
+# mode.json의 host가 herdr이면 Herdr와 숨은 원격 서버(server.cmd)만 켜고, 아니면 예전처럼 VS Code를 켠다.
 # 로컬 127.0.0.1:7788 서버를 tailnet 내부 기기에만 HTTPS로 공유한다.
 # 주의: tailscale funnel은 인터넷 전체 공개이므로 절대 사용하지 않는다.
 $ErrorActionPreference = "Continue"
@@ -13,6 +14,9 @@ $StateFile = "$RemoteDir\state.json"
 $LogFile = "$RemoteDir\auto-start.log"
 $TailscaleExe = "C:\Program Files\Tailscale\tailscale.exe"
 $Port = 7788
+$HerdrExe = "$env:LOCALAPPDATA\Programs\herdr-app\herdr-app.exe"
+$HerdrMode = $false
+try { $HerdrMode = ((Get-Content -LiteralPath "$RemoteDir\mode.json" -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json).host -eq 'herdr') } catch {}
 
 New-Item -ItemType Directory -Force -Path $RemoteDir | Out-Null
 
@@ -43,7 +47,7 @@ try {
         exit 0
     }
 
-    Write-Log "start (TailscaleOnly=$TailscaleOnly, NoLaunchCode=$NoLaunchCode)"
+    Write-Log "start (TailscaleOnly=$TailscaleOnly, NoLaunchCode=$NoLaunchCode, Herdr=$HerdrMode)"
 
     [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 
@@ -91,6 +95,35 @@ try {
         return [bool]$mainProcs
     }
 
+    # 이름 있는 파이프로 확인한다: Herdr 코어(터미널을 맡는 쪽)와 원격 서버는 저마다 파이프를 하나씩 열어 둔다
+    function Test-Pipe([string]$Name) {
+        try { return [bool]([IO.Directory]::GetFiles('\\.\pipe\') | Where-Object { $_ -eq "\\.\pipe\$Name" }) } catch { return $false }
+    }
+
+    function Start-HerdrRemote {
+        # Herdr는 로그인할 때 스스로 켜진다. 코어가 뜬 다음에 서버를 켜야 터미널이 서버의 환경을 물려받지 않는다.
+        $core = "herdr-core-$env:USERNAME-default.sock"
+        if (-not $NoLaunchCode) {
+            for ($i = 0; $i -lt 45 -and -not (Get-Process herdr-app -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Seconds 1 }
+            if (-not (Get-Process herdr-app -ErrorAction SilentlyContinue)) {
+                if (Test-Path -LiteralPath $HerdrExe) { Write-Log "launching Herdr"; Start-Process -FilePath $HerdrExe }
+                else { Write-Log "Herdr not found: $HerdrExe" }
+            }
+            for ($i = 0; $i -lt 30 -and -not (Test-Pipe $core); $i++) { Start-Sleep -Seconds 1 }
+        }
+        Write-Log "herdr core=$(Test-Pipe $core)"
+
+        if (Test-Pipe "remote-herdr-server-$env:USERNAME") { Write-Log "remote server already running"; return }
+        $node = @("$env:ProgramFiles\nodejs\node.exe", (Get-Command node.exe -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source)) |
+            Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1
+        if (-not $node) { Write-Log "node.exe not found; the remote server cannot start"; return }
+        $env:REMOTE_NODE = $node
+        Start-Process -FilePath "$RemoteDir\server.cmd" -WindowStyle Hidden
+        for ($i = 0; $i -lt 30 -and -not (Test-PortListening); $i++) { Start-Sleep -Milliseconds 500 }
+        Write-Log "remote server started; port $Port listening=$(Test-PortListening)"
+    }
+    if ($HerdrMode -and -not $TailscaleOnly) { Start-HerdrRemote }
+
     # 1. Tailscale이 로그인·연결(Running)될 때까지 대기 (-TailscaleOnly는 최대 15초, 부팅 시 최대 60초)
     $ts = $null
     $tsWaitMax = if ($TailscaleOnly) { 15 } else { 60 }
@@ -102,7 +135,7 @@ try {
     $tsState = if ($ts) { $ts.BackendState } else { "unavailable" }
     Write-Log "tailscale state=$tsState"
 
-    if (-not $TailscaleOnly) {
+    if (-not $TailscaleOnly -and -not $HerdrMode) {
         # 2. Herdr 등 다른 자동 실행 앱이 동시에 올라오는 부팅 초반에는 잠시 숨을 고른 뒤 GUI VS Code가 없을 때만 1회 실행
         if (-not $NoLaunchCode -and -not (Test-VSCodeGuiRunning) -and (Test-Path -LiteralPath $CodeExe)) {
             $herdrBooting = Get-Process herdr-app, herdr-core -ErrorAction SilentlyContinue |

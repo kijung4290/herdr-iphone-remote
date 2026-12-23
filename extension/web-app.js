@@ -46,10 +46,19 @@ self.addEventListener('notificationclick', (e) => {
 
 // 화면 파일로 만든 판 번호. 열어 둔 화면이 자기 번호와 다르면 새 버전이 나온 것이므로 스스로 새로고침한다.
 const PAGE_FILES = ['mobile-page.js', 'page-kit.js', 'clip-ui.js', 'workspace-ui.js', 'workspace-ui.css', 'transfer-ui.js', 'live-ui.js', 'live-ui.css'];
-function pageBuild(dir = __dirname) {
+function pageBuild(dir = __dirname, platform = 'vscode') {
   const hash = createHash('sha1');
+  if (platform !== 'vscode') hash.update(platform);
   for (const name of PAGE_FILES) { try { hash.update(fs.readFileSync(path.join(dir, name))); } catch (_) {} }
   return hash.digest('hex').slice(0, 12);
+}
+
+// 화면은 VS Code 방식과 Herdr 방식이 함께 쓴다. Herdr로 돌 때는 안내 글의 VS Code를 Herdr로 바꾼다.
+function uiText(text, platform) {
+  if (platform !== 'herdr') return text;
+  return text.replace(/VS Code를 다시 켜면 고정한/g, 'PC를 다시 켜면 고정한')
+    .replace(/VS Code(·|와 |나 )Herdr/g, 'Herdr')
+    .replace(/VS Code/g, 'Herdr');
 }
 
 // 화면 사진을 보낸다. 휴대폰이 이미 가진 사진(tag)과 같으면 내용 없이 204만 보내 데이터를 아낀다.
@@ -66,4 +75,4 @@ function sendScreenshot(res, b64, known) {
   res.end(image);
 }
 
-module.exports = { PWA_MANIFEST, SERVICE_WORKER_JS, pageBuild, sendScreenshot };
+module.exports = { PWA_MANIFEST, SERVICE_WORKER_JS, pageBuild, uiText, sendScreenshot };

@@ -280,9 +280,11 @@
       main.setAttribute('aria-pressed', String(s.id === selected));
       const line = node('span', 'ws-task-line');
       line.appendChild(node('span', 'ws-agent-name', s.agentName));
-      line.appendChild(node('span', 'ws-state ws-state-' + s.status, labels[s.status] || '상태 확인'));
-      main.appendChild(line); main.appendChild(node('strong', '', s.title));
       const live = s.open && state.terminals.find(t => t.id === s.id)?.agent;
+      // Herdr는 에이전트의 지금 상태를 바로 알려 주므로 기록해 둔 상태보다 그것을 보여 준다
+      const now = state.platform === 'herdr' && live && liveLabels[live.status];
+      line.appendChild(node('span', 'ws-state ws-state-' + (now ? (live.status === 'blocked' ? 'waiting' : live.status === 'done' ? 'done' : 'live') : s.status), now || labels[s.status] || '상태 확인'));
+      main.appendChild(line); main.appendChild(node('strong', '', s.title));
       if (live && live.title && live.title !== s.title) main.appendChild(node('span', 'ws-live', 'Claude 대화 · ' + live.title));
       const folder = node('span', 'ws-folder', s.cwd); folder.title = s.cwd; main.appendChild(folder);
       card.appendChild(main);
@@ -307,7 +309,7 @@
       const main = button('', () => select(t.id), 'ws-task-main');
       main.setAttribute('aria-pressed', String(t.id === selected));
       const line = node('span', 'ws-task-line');
-      line.appendChild(node('span', 'ws-agent-name', (t.agent ? (t.agent.provider === 'codex' ? 'Codex' : 'Claude') : '터미널') + (t.source === 'herdr' ? ' · Herdr' : ' · VS Code')));
+      line.appendChild(node('span', 'ws-agent-name', (t.agent ? (t.agent.provider === 'codex' ? 'Codex' : 'Claude') : '터미널') + (t.space ? ' · ' + t.space : t.source === 'herdr' ? ' · Herdr' : ' · VS Code')));
       const st = t.agent ? liveLabels[t.agent.status] : t.active ? 'PC에서 보는 중' : '';
       if (st) line.appendChild(node('span', 'ws-state' + (['idle', 'blocked'].includes(t.agent?.status) ? ' ws-state-waiting' : ''), st));
       main.appendChild(line);

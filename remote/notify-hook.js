@@ -100,6 +100,12 @@ function post(payload) {
   try {
     const payload = await buildPayload();
     if (payload) {
+      // Herdr 터미널 안이면 그 주소로 정확히 찾는다
+      if (process.env.HC_TERMINAL_ID) {
+        payload.herdrTerminal = process.env.HC_TERMINAL_ID;
+        payload.status = payload.body.startsWith('✅') ? 'done' : 'waiting';
+        payload.message = payload.body;
+      }
       // Only terminals created by the workspace carry this ID; never guess a task by folder.
       if (process.env.REMOTE_SESSION_ID) {
         payload.sessionId = process.env.REMOTE_SESSION_ID;

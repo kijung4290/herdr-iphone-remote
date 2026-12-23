@@ -597,6 +597,14 @@ function Invoke-PcCommand([string]$c, [string]$m, [double]$rx, [double]$ry, [str
         "unlockclick" { return Invoke-UnlockClick }
         "winkey" { return Invoke-WinKey $key }
         "live" { return Invoke-LiveLine $m $key }
+        "clipget" {
+            $text = Get-Clipboard -Raw
+            return "CLIP:" + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]$text))
+        }
+        "clipset" {
+            Set-Clipboard -Value ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($key)))
+            return "CLIPSET"
+        }
         "inputcheck" { return $(if (Test-InputAllowed) { "INPUT:ok" } else { "INPUT:blocked" }) }
         "ping" {
             if ($key -eq "dragonly") { return "PONG_DRAGONLY" }

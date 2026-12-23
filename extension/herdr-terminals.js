@@ -144,4 +144,4 @@ class HerdrTerminals {
   }
 }
 
-module.exports = { HerdrTerminals };
+module.exports = { HerdrTerminals, KEYS, SCROLL, PROVIDERS };

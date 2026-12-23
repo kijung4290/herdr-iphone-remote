@@ -156,7 +156,8 @@ class TerminalMirror {
     if (Unicode11Addon) {
       try { term.loadAddon(new Unicode11Addon()); term.unicode.activeVersion = '11'; } catch (e) { this.log(`mirror unicode11: ${e.message}`); }
     }
-    m = { term, version: 0, since: new Date().toISOString(), reported: null, seen: { cols: 0, rows: 0 } };
+    // 판 번호는 시각에서 시작한다. 0부터 세면 서버를 다시 켰을 때 휴대폰이 들고 있던 옛 번호와 겹쳐 바뀐 화면을 안 받을 수 있다.
+    m = { term, version: Date.now(), since: terminal.since || new Date().toISOString(), reported: null, seen: { cols: 0, rows: 0 } };
     this.mirrors.set(terminal, m);
     return m;
   }

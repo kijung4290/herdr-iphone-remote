@@ -1,4 +1,5 @@
 const vscode = require('vscode');
+const PLATFORM = vscode.herdr ? 'herdr' : 'vscode'; // herdr: VS Code 없이 herdr-server.js가 띄운 경우
 const http = require('http');
 const os = require('os');
 const path = require('path');
@@ -14,13 +15,14 @@ const { createFileTransfer } = require('./file-transfer');
 const { Outbox, showToast } = require('./outbox');
 const { ReceiveDest } = require('./receive-dest');
 const { createLiveControl } = require('./live-control');
-const { PWA_MANIFEST, SERVICE_WORKER_JS, pageBuild, sendScreenshot } = require('./web-app');
+const { PWA_MANIFEST, SERVICE_WORKER_JS, pageBuild, uiText, sendScreenshot } = require('./web-app');
 const { watchForFreePort } = require('./port-watch');
 const { ClipHistory, createClipApi } = require('./clip-history');
-const PAGE_BUILD = pageBuild();
+const PAGE_BUILD = pageBuild(__dirname, PLATFORM);
 const workspace = new AgentWorkspace(vscode, path.join(process.env.LOCALAPPDATA || __dirname, 'vscode-remote', 'agent-workspace.json'));
 const terminalMirror = new TerminalMirror(vscode, (msg) => logAction(msg));
-const herdr = new HerdrTerminals();
+// VS Code 없이 Herdr로 돌 때(herdr-server.js)는 Herdr 터미널이 vscode.window.terminals로 들어오므로 따로 읽지 않는다
+const herdr = vscode.herdr ? { list: async () => [], owns: () => false } : new HerdrTerminals();
 const workspaceRoots = () => (vscode.workspace.workspaceFolders || []).map(f => f.uri.fsPath);
 const outbox = new Outbox(path.join(process.env.LOCALAPPDATA || '', 'vscode-remote', 'outbox'));
 let outboxWatch = null;
@@ -79,6 +81,7 @@ function saveTransferRoots() {
 
 // Herdr 터미널에 해당 Claude 대화가 떠 있으면 그 터미널 ID를 붙인다 (대화 ID → Herdr 터미널 ID)
 async function herdrChats() {
+  if (vscode.herdr) return new Map();
   const items = (await herdr.list()).filter(t => t.pid);
   const live = workspace.records.liveByShell(items.map(t => t.pid));
   return new Map(items.filter(t => live.has(t.pid)).map(t => [live.get(t.pid).sessionId, t.id]));
@@ -87,7 +90,7 @@ async function herdrChats() {
 // 원격 접속은 Tailscale(내 계정 기기 전용)로만 연다. 리모컨 서버는 이 PC 안(127.0.0.1)에서만 듣는다.
 const TAILSCALE_EXE = 'C:\\Program Files\\Tailscale\\tailscale.exe';
 const STATE_FILE = path.join(process.env.LOCALAPPDATA || '', 'vscode-remote', 'state.json');
-const REMOTE_PORT = 7788;
+const REMOTE_PORT = Number(process.env.REMOTE_PORT) || 7788; // 환경 변수는 시험용
 const PC_CONTROL_PS1 = path.join(process.env.LOCALAPPDATA || '', 'vscode-remote', 'pc-control.ps1');
 const HANDOFF_FILE = path.join(path.dirname(PC_CONTROL_PS1), 'standalone-handoff');
 
@@ -223,6 +226,7 @@ function escapeHtml(value) {
 async function scrollActiveTerminal(direction, tuiMode = true, target) {
   const activeTerm = target || vscode.window.activeTerminal;
   if (!activeTerm) return;
+  if (activeTerm.herdrId) return activeTerm.scroll(direction);
   activeTerm.show(true);
   if (direction === 'upPage') {
     await vscode.commands.executeCommand('workbench.action.terminal.scrollUpPage');
@@ -241,8 +245,13 @@ async function scrollActiveTerminal(direction, tuiMode = true, target) {
   }
 }
 
-function sendSpecialKeyToTerminal(key, target) {
+async function sendSpecialKeyToTerminal(key, target) {
   let term = target || vscode.window.activeTerminal;
+  if (term?.herdrId) {
+    await term.pressKey(key);
+    try { workspace.sent(term, undefined, key); } catch (e) { logAction(`workspace status: ${e.message}`); }
+    return;
+  }
   if (!term) {
     term = vscode.window.createTerminal({ name: '💻 기본 터미널' });
   }
@@ -288,6 +297,7 @@ const pcWorkers = {};
 let pcWorkerRetryAt = 0; // 부팅·Herdr 동시 실행 직후 초기화가 늦어도 영구 비활성화하지 않고 잠시 후 재시도한다
 const PC_WORKER_START_TIMEOUT_MS = 15000;
 const PC_WORKER_RETRY_COOLDOWN_MS = 30000;
+const PC_WORKER_IDLE_MS = 5 * 60 * 1000; // 이만큼 쓰지 않으면 내려 메모리(하나에 약 0.1GB)를 비운다. 다음에 쓸 때 1초쯤 걸려 다시 뜬다.
 
 function getPcWorker(kind) {
   const old = pcWorkers[kind];
@@ -297,6 +307,7 @@ function getPcWorker(kind) {
   const fail = () => {
     if (w.dead) return;
     w.dead = true;
+    clearTimeout(w.idleTimer);
     if (w.startTimer) { clearTimeout(w.startTimer); w.startTimer = null; }
     // 한 번도 준비되지 못한 일꾼은 undefined를 돌려줘 예전 방식으로 넘기고,
     // 일하다 멈춘 일꾼은 null(실패)로 끝낸다. 키 입력이 두 번 들어가면 안 되므로.
@@ -338,6 +349,7 @@ function getPcWorker(kind) {
         job.resolve(line || null);
       }
       pumpPcWorker(w);
+      restPcWorker(w);
     }
   });
   w.proc.stdin.on('error', () => {});
@@ -348,7 +360,19 @@ function getPcWorker(kind) {
   return w;
 }
 
+function restPcWorker(w) {
+  clearTimeout(w.idleTimer);
+  if (w.dead || w.current || w.queue.length) return;
+  w.idleTimer = setTimeout(() => {
+    if (w.dead || w.current || w.queue.length) return;
+    w.dead = true;
+    try { w.proc.stdin.end(); } catch (e) {}
+  }, PC_WORKER_IDLE_MS);
+  w.idleTimer.unref?.();
+}
+
 function pumpPcWorker(w) {
+  clearTimeout(w.idleTimer);
   if (!w.ready || w.dead || w.current || !w.queue.length) return;
   const job = w.queue.shift();
   w.current = job;
@@ -561,7 +585,7 @@ function clipText(s, n) {
 // 알림을 누르면 열 터미널. 작업 번호나 대화 번호가 정확히 맞을 때만 정하고, 폴더 이름으로 짐작하지 않는다.
 async function notifyTarget(data) {
   try {
-    const own = workspace.openTerminalFor(data.sessionId, data.agentSession);
+    const own = workspace.openTerminalFor(data.sessionId, data.agentSession, vscode.herdr && data.herdrTerminal);
     if (own || !data.agentSession) return own;
     return (await herdrChats()).get(data.agentSession) || '';
   } catch (e) { return ''; }
@@ -610,8 +634,8 @@ async function handlePushRoute(req, res) {
     if (origin || !isLoopbackHost(req.headers)) { send(403, { ok: false }); return true; }
     try {
       const data = await readJsonBody(req);
-      workspace.notify(data);
       const target = await notifyTarget(data);
+      workspace.notify({ ...data, sessionId: data.sessionId || target });
       const r = await sendPushToAll({
         title: clipText(data.title || '원격 제어', 60),
         body: clipText(data.body, 160),
@@ -632,7 +656,8 @@ function serveStatic(req, res) {
   if (req.method !== 'GET') return false;
   if (['/page-kit.js', '/clip-ui.js', '/workspace-ui.js', '/transfer-ui.js', '/live-ui.js', '/workspace-ui.css', '/live-ui.css'].includes(req.url)) {
     try {
-      const content = fs.readFileSync(path.join(__dirname, req.url.slice(1)));
+      let content = fs.readFileSync(path.join(__dirname, req.url.slice(1)));
+      if (req.url.endsWith('.js')) content = uiText(content.toString('utf8'), PLATFORM);
       res.writeHead(200, { 'Content-Type': req.url.endsWith('.css') ? 'text/css; charset=utf-8' : 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store' });
       res.end(content);
     } catch (e) { res.writeHead(404); res.end(); }
@@ -700,10 +725,11 @@ function startMobileRemoteServer(port = REMOTE_PORT, onPrimaryReady) {
 
     if (req.method === 'GET' && req.url === '/api/state') {
       const herdrItems = await herdr.list();
+      await vscode.herdr?.look();
       const state = workspace.state();
       state.terminals = state.terminals.concat(herdrItems.map(t => ({ ...t, ...workspace.named(t.id, t.name) })));
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-      res.end(JSON.stringify({ ...state, host: os.hostname(), isTerminalMaximized, workspaceAvailable: true, build: PAGE_BUILD, clips: clipHistory.version, outbox: (await outbox.ids()).length }));
+      res.end(JSON.stringify({ ...state, ...(vscode.herdr?.error ? { error: state.error || vscode.herdr.error } : {}), platform: PLATFORM, host: os.hostname(), isTerminalMaximized, workspaceAvailable: true, build: PAGE_BUILD, clips: clipHistory.version, outbox: (await outbox.ids()).length }));
       return;
     }
 
@@ -713,7 +739,7 @@ function startMobileRemoteServer(port = REMOTE_PORT, onPrimaryReady) {
         let result = null;
         if (data.action === 'saveAgent') result = workspace.saveAgent(data);
         else if (data.action === 'deleteAgent') workspace.deleteAgent(data.id);
-        else if (data.action === 'createSession') result = workspace.create(data);
+        else if (data.action === 'createSession') { result = workspace.create(data); await workspace.whenReady(result.id); }
         else if (data.action === 'selectSession') { if (!herdr.owns(data.id)) await workspace.select(data.id); }
         else if (data.action === 'updateSession') {
           const old = workspace.store.sessions.find(s => s.id === data.id)?.title;
@@ -728,7 +754,7 @@ function startMobileRemoteServer(port = REMOTE_PORT, onPrimaryReady) {
           // ID 없이 부르면 활성 터미널이 닫히는 일이 없게 반드시 대상을 받는다
           if (typeof data.id !== 'string' || !data.id) throw new Error('닫을 터미널을 선택하세요.');
           if (herdr.owns(data.id)) { await herdr.close(data.id); workspace.dropName(data.id); }
-          else workspace.close(data.id);
+          else await workspace.close(data.id);
           logAction(`close terminal ${data.id}`);
         }
         else if (data.action === 'forgetSession') workspace.forget(data.id);
@@ -742,6 +768,7 @@ function startMobileRemoteServer(port = REMOTE_PORT, onPrimaryReady) {
         else if (data.action === 'resumeChat') {
           const openId = (await herdrChats()).get(data.sessionId);
           result = openId ? { switched: true, id: openId } : workspace.resume(data);
+          if (!result.switched) await workspace.whenReady(result.id);
         }
         else throw new Error('지원하지 않는 작업입니다.');
         if (activeProvider) activeProvider.refresh();
@@ -761,6 +788,7 @@ function startMobileRemoteServer(port = REMOTE_PORT, onPrimaryReady) {
       try {
         const id = urlObj.searchParams.get('id') || '';
         const since = urlObj.searchParams.get('since');
+        if (vscode.herdr) await vscode.herdr.watch(workspace.resolve(id)); // 보고 있는 터미널의 화면만 받는다
         body = { ok: true, ...(herdr.owns(id) ? await herdr.snapshot(id, since) : terminalMirror.snapshot(workspace.resolve(id), since)) };
       } catch (e) {
         body = { ok: false, available: herdr.owns(urlObj.searchParams.get('id')) || terminalMirror.available, reason: terminalMirror.reason, error: e.message };
@@ -816,8 +844,8 @@ function startMobileRemoteServer(port = REMOTE_PORT, onPrimaryReady) {
             let term = data.terminalId ? workspace.resolve(data.terminalId) : vscode.window.activeTerminal;
             if (!term) term = vscode.window.createTerminal({ name: '💻 기본 터미널' });
             if (typeof data.text !== 'string' || !data.text.trim()) throw new Error('보낼 내용을 입력하세요.');
-            term.show(false);
-            term.sendText(data.text, true);
+            if (!term.herdrId) term.show(false); // Herdr에서는 보낼 때마다 PC 화면을 바꾸지 않는다
+            await term.sendText(data.text, true);
             try { workspace.sent(term, data.text); } catch (e) { logAction(`workspace status: ${e.message}`); }
           } else if (data.action === 'typePcWindow') {
             await typeIntoActiveWindow(data.text, true);
@@ -925,7 +953,7 @@ function startMobileRemoteServer(port = REMOTE_PORT, onPrimaryReady) {
           } else if (data.action === 'scroll') {
             await scrollActiveTerminal(data.direction, true, data.terminalId ? workspace.resolve(data.terminalId) : undefined);
           } else if (data.action === 'key') {
-            sendSpecialKeyToTerminal(data.key, data.terminalId ? workspace.resolve(data.terminalId) : undefined);
+            await sendSpecialKeyToTerminal(data.key, data.terminalId ? workspace.resolve(data.terminalId) : undefined);
           } else {
             throw new Error('지원하지 않는 명령입니다.');
           }
@@ -939,7 +967,7 @@ function startMobileRemoteServer(port = REMOTE_PORT, onPrimaryReady) {
     }
 
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-    res.end(getIphoneWebAppHtml(PAGE_BUILD));
+    res.end(uiText(getIphoneWebAppHtml(PAGE_BUILD), PLATFORM));
   }
 
   server.on('upgrade', liveControl.upgrade);
@@ -1056,7 +1084,18 @@ function offerReloadForNewMenu(context) {
   } catch (e) {}
 }
 
+// 원격을 Herdr가 맡기로 했으면(mode.json) VS Code 확장은 쉰다. VS Code를 켜도 포트를 다투지 않는다.
+function herdrTakesOver() {
+  if (vscode.herdr) return false;
+  try { return JSON.parse(fs.readFileSync(path.join(process.env.LOCALAPPDATA || '', 'vscode-remote', 'mode.json'), 'utf8').replace(/^\uFEFF/, '')).host === 'herdr'; } catch (e) { return false; }
+}
+
 function activate(context) {
+  if (herdrTakesOver()) { logAction('Herdr mode: the VS Code extension stays idle'); return; }
+  if (vscode.herdr) {
+    vscode.herdr.pc = req => pcCommand(req, 'dialog'); // 클립보드는 떠 있는 일꾼이 읽고 쓴다
+    vscode.herdr.events.on('reset', term => terminalMirror.drop(term));
+  }
   context.subscriptions.push(vscode.window.onDidCloseTerminal(term => {
     try { workspace.closed(term); } catch (e) { logAction(`workspace close: ${e.message}`); }
   }));
@@ -1075,6 +1114,7 @@ function activate(context) {
   startAllTunnelsAuto(() => {
     bootUiTimer = setTimeout(() => {
       bootUiTimer = null;
+      if (vscode.herdr) return; // 터미널은 Herdr가 관리한다
       if (vscode.window.terminals.length === 0) {
         const term = vscode.window.createTerminal({ name: '💻 기본 터미널' });
         term.show(false);
