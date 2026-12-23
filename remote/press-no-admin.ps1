@@ -74,8 +74,13 @@ if ($posted) { Start-Sleep -Milliseconds 200 }
 if ([RemoteAhnLabDialog]::Find().Count -eq 0) { return 'NO:done' }
 if (-not $WithTaskFallback) { return 'NO:blocked' }
 
-& schtasks.exe /run /tn 'VSCodeRemote-PressNo' 2>$null | Out-Null
-if ($LASTEXITCODE -ne 0) { return 'NO:setup' }
+# The task name depends on which host was installed (see install-admin-remote.ps1).
+$started = $false
+foreach ($name in 'HerdrRemote-PressNo', 'VSCodeRemote-PressNo') {
+    & schtasks.exe /run /tn $name 2>$null | Out-Null
+    if ($LASTEXITCODE -eq 0) { $started = $true; break }
+}
+if (-not $started) { return 'NO:setup' }
 for ($i = 0; $i -lt 35; $i++) {
     Start-Sleep -Milliseconds 150
     if ([RemoteAhnLabDialog]::Find().Count -eq 0) { return 'NO:done' }

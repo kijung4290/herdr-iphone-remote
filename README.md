@@ -59,7 +59,7 @@ VS Code 확장이 PC 안(`127.0.0.1:7788`)에 서버를 띄우고, `tailscale se
 ### (선택) 관리자 권한 창에서도 클릭되게 하기
 보안 프로그램·관리자 권한 창이 앞에 있으면 Windows가 일반 권한의 클릭·키 입력을 막습니다.
 `admin\install-admin-remote.ps1`을 오른쪽 클릭 → **PowerShell에서 실행** (UAC 1회).
-작업 스케줄러에 `VSCodeRemote-InputAgent`(로그온 시 최고 권한 입력 도우미, 127.0.0.1:7789)가 등록됩니다.
+작업 스케줄러에 `VSCodeRemote-InputAgent`(Herdr 방식은 `HerdrRemote-InputAgent`, 로그온 시 최고 권한 입력 도우미, 127.0.0.1:7789)가 등록됩니다.
 
 ### (선택) 클로드·코덱스 작업 완료 알림
 `%LOCALAPPDATA%\vscode-remote\notify-hook.js`를 훅으로 등록하면 작업 완료·입력 대기 시 아이폰으로 푸시 알림이 옵니다.
@@ -136,9 +136,9 @@ Get-Content "$env:LOCALAPPDATA\vscode-remote\auto-start.log" -Tail 30
 ## 제거
 0. `powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\vscode-remote\explorer-menu.ps1" -Remove` (탐색기 우클릭 메뉴 지우기)
 1. `%USERPROFILE%\.vscode\extensions\custom.ai-terminal-studio-1.0.0` 폴더 삭제 (`argv.json`의 `enable-proposed-api` 줄도 지워도 됩니다)
-2. 시작프로그램의 `VSCodeRemoteAutoStart.vbs` 삭제. Herdr 방식이면 PC를 다시 시작한 뒤 `%LOCALAPPDATA%\vscode-remote\app` 폴더도 삭제
+2. 시작프로그램의 `VSCodeRemoteAutoStart.vbs`(Herdr 방식은 `HerdrRemoteAutoStart.vbs`) 삭제. Herdr 방식이면 PC를 다시 시작한 뒤 `%LOCALAPPDATA%\vscode-remote\app` 폴더도 삭제
 3. `tailscale serve reset`
-4. (관리자 도우미를 설치했다면) 작업 스케줄러에서 `VSCodeRemote-InputAgent`, `VSCodeRemote-PressNo` 삭제
+4. (관리자 도우미를 설치했다면) 작업 스케줄러에서 `VSCodeRemote-InputAgent`, `VSCodeRemote-PressNo`(Herdr 방식은 `HerdrRemote-…`) 삭제
 
 ## 주의
 - Windows 전용입니다. 화면 캡처·입력은 PowerShell과 `user32.dll`로 처리합니다.

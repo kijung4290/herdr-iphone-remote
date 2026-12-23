@@ -15,7 +15,7 @@ $ErrorActionPreference = 'Stop'
 $Here = $PSScriptRoot
 $ExtDir = Join-Path $env:USERPROFILE '.vscode\extensions\custom.ai-terminal-studio-1.0.0'
 $RemoteDir = Join-Path $env:LOCALAPPDATA 'vscode-remote'
-$StartupVbs = Join-Path ([Environment]::GetFolderPath('Startup')) 'VSCodeRemoteAutoStart.vbs'
+$StartupDir = [Environment]::GetFolderPath('Startup')
 $TailscaleExe = 'C:\Program Files\Tailscale\tailscale.exe'
 $CodeExe = Join-Path $env:LOCALAPPDATA 'Programs\Microsoft VS Code\Code.exe'
 $HerdrExe = Join-Path $env:LOCALAPPDATA 'Programs\herdr-app\herdr-app.exe'
@@ -28,6 +28,8 @@ if ($RemoteHost -eq 'auto') {
 }
 if (-not $Folders.Count -and $Mode -and $Mode.folders) { $Folders = @($Mode.folders) }
 $Herdr = $RemoteHost -eq 'herdr'
+$StartupVbs = Join-Path $StartupDir $(if ($Herdr) { 'HerdrRemoteAutoStart.vbs' } else { 'VSCodeRemoteAutoStart.vbs' })
+$OtherVbs = Join-Path $StartupDir $(if ($Herdr) { 'VSCodeRemoteAutoStart.vbs' } else { 'HerdrRemoteAutoStart.vbs' })
 $HasExtension = Test-Path (Join-Path $ExtDir 'extension.js')
 
 Write-Host ''
@@ -124,6 +126,7 @@ Set WshShell = CreateObject("WScript.Shell")
 WshShell.Run "powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""$autoStart""", 0, False
 "@
 Set-Content -Path $StartupVbs -Value $vbs -Encoding Unicode
+if (Test-Path -LiteralPath $OtherVbs) { Remove-Item -LiteralPath $OtherVbs -Force } # 방식을 바꾸면 이름만 다른 옛 파일을 지운다
 Write-Host "[3/3] 로그인 시 자동 실행 등록: $StartupVbs" -ForegroundColor Green
 
 if ($Herdr) {

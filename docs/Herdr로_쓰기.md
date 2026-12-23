@@ -27,7 +27,8 @@ powershell -ExecutionPolicy Bypass -File install.ps1 -RemoteHost herdr -Folders 
 1. `install.bat herdr`를 실행합니다. 아이폰 주소, 알림 등록, 작업 기록, 복사 기록은 그대로 이어집니다.
 2. VS Code를 끄고 아이폰에서 작업실이 잘 보이는지 확인합니다.
 3. PC를 한 번 다시 시작해 저절로 켜지는지 확인합니다.
-4. 이제 VS Code를 지워도 됩니다. 확장이 남아 있어도 `mode.json`을 보고 쉬므로 충돌하지 않습니다.
+4. 관리자 도우미를 설치했다면 `admin\install-admin-remote.ps1`을 다시 실행합니다. 작업 스케줄러의 이름이 `HerdrRemote-…`로 바뀝니다. (안 해도 동작은 같습니다)
+5. 이제 VS Code를 지워도 됩니다. 확장이 남아 있어도 `mode.json`을 보고 쉬므로 충돌하지 않습니다.
 
 다시 VS Code로 돌아가려면 `install.bat vscode`를 실행하고 PC를 다시 시작합니다.
 
@@ -48,6 +49,8 @@ powershell -ExecutionPolicy Bypass -File install.ps1 -RemoteHost herdr -Folders 
 - `server.cmd`가 서버를 지켜보다가 멈추면 3초 뒤 다시 켭니다. 서버는 이름 있는 파이프로 하나만 뜹니다.
 - 5분 동안 쓰지 않으면 화면·입력용 PowerShell을 내려 메모리를 돌려줍니다.
 
+폴더 이름(`%LOCALAPPDATA%\vscode-remote`, `C:\Program Files\VSCodeRemote`)은 두 방식이 함께 씁니다. 저장한 기록과 알림 설정이 들어 있으니 바꾸거나 지우지 마세요.
+
 ## 점검
 ```powershell
 (Invoke-RestMethod http://127.0.0.1:7788/api/state).platform      # herdr
@@ -59,4 +62,4 @@ Get-Content "$env:LOCALAPPDATA\vscode-remote\remote-actions.log" -Tail 20 -Encod
 |---|---|
 | 작업실에 "Herdr와 연결이 끊겨…" | PC에서 Herdr 실행 |
 | 아이폰에서 안 열림 | `auto-start.log`에 `node.exe not found`가 있으면 Node.js 설치 |
-| 손으로 다시 켜기 | 시작프로그램의 `VSCodeRemoteAutoStart.vbs` 더블클릭 (이미 켜져 있으면 아무 일도 없음) |
+| 손으로 다시 켜기 | 시작프로그램의 `HerdrRemoteAutoStart.vbs` 더블클릭 (이미 켜져 있으면 아무 일도 없음) |

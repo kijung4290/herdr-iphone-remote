@@ -614,7 +614,7 @@ function Invoke-PcCommand([string]$c, [string]$m, [double]$rx, [double]$ry, [str
     return ""
 }
 
-# -Cmd agent: ELEVATED input helper, started at logon by the "VSCodeRemote-InputAgent" task.
+# -Cmd agent: ELEVATED input helper, started at logon by the "HerdrRemote-InputAgent" task (VSCodeRemote-InputAgent without Herdr).
 # Windows (UIPI) drops clicks/keys sent from a normal-rights process into admin windows,
 # so the remote server hands mouse/keyboard commands to this helper instead.
 # Listens on 127.0.0.1 only, requires the token written to ProgramData, and accepts
