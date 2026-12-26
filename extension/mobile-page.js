@@ -448,6 +448,22 @@ function getIphoneWebAppHtml(build = '') {
     .attach svg { width: 20px; height: 20px; }
     .attach:disabled { opacity: 0.4; }
     .attach[hidden] { display: none; }
+    .mic { width: 40px; height: 44px; flex: none; display: grid; place-items: center; color: var(--label-2); border-radius: 12px; }
+    .mic svg { width: 21px; height: 21px; }
+    .mic:disabled { opacity: 0.4; }
+    .mic .stop { display: none; }
+    .mic.on { color: var(--red); }
+    .mic.on .talk { display: none; }
+    .mic.on .stop { display: block; }
+    .voice-bar { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; min-height: 44px; padding-left: 12px; border-radius: 11px; background: var(--fill); font-size: 14px; font-weight: 600; }
+    .voice-bar[hidden], .voice-bar [hidden] { display: none; }
+    .voice-bar::before { content: ''; flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--label-3); }
+    .voice-bar[data-phase="rec"]::before { background: var(--red); animation: voice-pulse 1.2s ease-in-out infinite; }
+    .voice-bar[data-phase="failed"]::before { background: var(--orange); }
+    .voice-bar span { flex: 1; min-width: 0; font-variant-numeric: tabular-nums; }
+    .voice-bar button { flex: none; min-height: 44px; padding: 0 12px; font-size: 14px; font-weight: 600; color: var(--blue); }
+    @keyframes voice-pulse { 50% { opacity: 0.3; } }
+    @media (prefers-reduced-motion: reduce) { .voice-bar::before { animation: none !important; } }
     .send:disabled { background: var(--fill); color: var(--label-3); }
     .send svg { width: 18px; height: 18px; }
     .clip-bar { display: grid; gap: 6px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 108px), 1fr)); }
@@ -593,6 +609,8 @@ function getIphoneWebAppHtml(build = '') {
       .nav-left { flex-direction: column; align-items: start; gap: 0; }
       .cmd-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .quick-toggle { padding-inline: 8px; }
+      .dock .field { gap: 2px; padding-left: 12px; }
+      .dock .mic { width: 36px; }
     }
     @media (min-width: 520px) and (max-height: 500px) and (orientation: landscape) {
       body:not(.fs) .dock { grid-template-columns: minmax(250px, 4fr) minmax(220px, 5fr); align-items: center; }
@@ -635,7 +653,6 @@ function getIphoneWebAppHtml(build = '') {
     .term-text .u { text-decoration: underline; }
     .term-text .i { font-style: italic; }
     .term-text .b { font-weight: 700; }
-    .term-text .d { opacity: 0.62; }
     .term-note {
       margin: 0 0 8px; padding: 0 0 8px; border-bottom: 1px solid #e5e5ea;
       font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
@@ -1026,6 +1043,11 @@ function getIphoneWebAppHtml(build = '') {
       <button class="dock-key" onclick="mouseWheel('down')" aria-label="마우스 휠 아래">▼<small>휠 아래</small></button>
     </div>
     </div>
+    <div class="voice-bar" id="voiceBar" hidden>
+      <span id="voiceText" role="status"></span>
+      <button type="button" id="voiceRetry" hidden>다시 보내기</button>
+      <button type="button" id="voiceCancel">취소</button>
+    </div>
     <div class="dock-compose">
     <button type="button" class="quick-toggle" id="quickKeysToggle" aria-controls="dockKeys" aria-expanded="false">빠른 키</button>
     <div class="field">
@@ -1034,9 +1056,13 @@ function getIphoneWebAppHtml(build = '') {
       </button>
       <!-- 형식을 적어 두면 아이폰이 HEIC 사진을 에이전트가 읽을 수 있는 JPEG로 바꿔 준다 -->
       <input type="file" id="attachFile" multiple hidden accept="image/jpeg,image/png,image/webp,image/gif,application/pdf,text/*,.md,.csv,.json,.log,.docx,.xlsx,.pptx,.hwp,.hwpx,.zip">
-      <textarea id="promptInput" rows="1" aria-label="메시지 또는 명령어" placeholder="명령어 또는 메시지" enterkeyhint="send"
+      <textarea id="promptInput" rows="1" aria-label="메시지 또는 명령어" placeholder="메시지·명령어" enterkeyhint="send"
         autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"
         oninput="syncSend()" onkeydown="onInputKey(event)"></textarea>
+      <button type="button" class="mic" id="micBtn" aria-label="음성으로 입력" aria-pressed="false">
+        <svg class="talk" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></svg>
+        <svg class="stop" viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="5" width="14" height="14" rx="3"/></svg>
+      </button>
       <button class="send" id="sendBtn" onclick="submitInput()" aria-label="보내기" disabled>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
       </button>
@@ -1518,7 +1544,7 @@ function getIphoneWebAppHtml(build = '') {
       inputTarget = t;
       setSeg('targetSeg', t);
       el('attachBtn').hidden = t !== 'term'; // PC 창에는 경로가 글자로만 들어가므로 에이전트에게 보낼 때만 쓴다
-      el('promptInput').placeholder = t === 'term' ? '명령어 또는 메시지' : '카톡·브라우저·문서에 입력할 내용';
+      el('promptInput').placeholder = t === 'term' ? '메시지·명령어' : 'PC 창에 넣을 글';
       // PC 창으로 보낼 때는 '보낼 곳'이 작업이 아니라 마지막으로 누른 PC 창이다
       el('dockTarget').classList.toggle('pc-mode', t === 'pc');
       if (t === 'pc') el('dockTargetText').textContent = '마지막으로 누른 PC 창';
@@ -1866,6 +1892,49 @@ function getIphoneWebAppHtml(build = '') {
       return 'rgb(' + g + ',' + g + ',' + g + ')';
     }
 
+    // ---- 글자색이 바탕에 묻히지 않게: freebuff·opencode처럼 검은 바탕용 색을 보내는 앱은 흰 채팅 보기에서 안 보인다 ----
+    var inkCache = {};
+    function rgbOf(c) {
+      if (c.charAt(0) !== '#') return c.slice(4, -1).split(',').map(Number);
+      return [1, 3, 5].map(function (i) { return parseInt(c.slice(i, i + 2), 16); });
+    }
+    function lightOf(rgb) { // WCAG 상대 밝기
+      var v = rgb.map(function (x) { x /= 255; return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4); });
+      return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2];
+    }
+    function contrastOf(a, b) { return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05); }
+    function mixOf(a, b, t) { return a.map(function (x, i) { return Math.round(x + (b[i] - x) * t); }); }
+    function readableInk(fg, bg, dim) {
+      var key = fg + bg + (dim ? 'd' : '');
+      if (inkCache[key]) return inkCache[key];
+      var ink = rgbOf(fg), paper = rgbOf(bg), pl = lightOf(paper);
+      var toward = pl > 0.18 ? [0, 0, 0] : [255, 255, 255]; // 밝은 바탕이면 진하게, 어두운 바탕이면 밝게
+      var now = contrastOf(lightOf(ink), pl), want = 4.5;
+      // 반대 바탕용 색이면 거기서 보이던 진하기를 옮겨 본문과 보조 글의 구분을 지킨다. 초록·주황 같은 색은 색감이 남을 만큼만 바꾼다.
+      if (now < 3 && Math.max.apply(null, ink) - Math.min.apply(null, ink) < 60) want = Math.max(4.5, Math.min(15, contrastOf(lightOf(ink), lightOf(toward))));
+      if (dim) want = Math.max(4.5, want * 0.6);
+      if (dim && now >= want) { ink = mixOf(ink, paper, 0.38); now = contrastOf(lightOf(ink), pl); }
+      for (var t = 0.05, from = ink; now < want && t <= 1.001; t += 0.05) { ink = mixOf(from, toward, t); now = contrastOf(lightOf(ink), pl); }
+      return (inkCache[key] = 'rgb(' + ink.join(',') + ')');
+    }
+
+    // opencode처럼 화면 전체를 어둡게 칠하는 앱: 그 바탕은 채팅의 흰 바탕으로, 입력칸 같은 부분 바탕은 옅은 회색으로 바꾼다.
+    // 그대로 두면 줄 사이가 끊긴 검은 줄무늬가 된다.
+    var appPaper = null, PANEL_BG = '#eceef2';
+    var PAINT = /^[\\s─━═│┃║╭╮╰╯┌┐└┘├┤┬┴┼╹╻╸╺▀-▟]+$/; // 글자가 아니라 선과 칸을 그리는 문자
+    function isDark(c) { return lightOf(rgbOf(c)) < 0.18; }
+    function findPaper(lines) {
+      var size = {}, total = 0, top = null;
+      lines.forEach(function (runs) { runs.forEach(function (r) {
+        var bg = r[2] === null || r[2] === undefined ? '' : xtermColor(r[2]);
+        total += r[0].length;
+        size[bg] = (size[bg] || 0) + r[0].length;
+        if (bg && (!top || size[bg] > size[top])) top = bg;
+      }); });
+      return top && size[top] > total / 2 && isDark(top) ? top : null;
+    }
+    function onWhite(c) { return c === appPaper ? null : isDark(c) ? PANEL_BG : c; }
+
     function textRun(run) {
       if (run.length === 1) return document.createTextNode(run[0]);
       var span = document.createElement('span');
@@ -1873,9 +1942,16 @@ function getIphoneWebAppHtml(build = '') {
       var fg = run[1] === null || run[1] === undefined ? null : xtermColor(run[1]);
       var bg = run[2] === null || run[2] === undefined ? null : xtermColor(run[2]);
       if (flags & 16) { var swap = fg; fg = bg || TERM_BG; bg = swap || TERM_FG; }
-      if (fg) span.style.color = fg;
+      var paint = PAINT.test(run[0]);
+      if (appPaper) {
+        if (paint && fg && isDark(fg)) fg = onWhite(fg) || TERM_BG; // 칸의 가장자리를 바탕색으로 그린 것
+        if (bg) bg = onWhite(bg);
+      }
+      // 선은 옅은 것이 뜻이므로 그대로 둔다
+      if (paint) { if (fg) span.style.color = fg; }
+      else if (fg || bg || flags & 2) span.style.color = readableInk(fg || TERM_FG, bg || TERM_BG, flags & 2);
       if (bg) span.style.backgroundColor = bg;
-      span.className = (flags & 1 ? 'b ' : '') + (flags & 2 ? 'd ' : '') + (flags & 4 ? 'i ' : '') + (flags & 8 ? 'u' : '');
+      span.className = (flags & 1 ? 'b ' : '') + (flags & 4 ? 'i ' : '') + (flags & 8 ? 'u' : '');
       span.textContent = run[0];
       return span;
     }
@@ -1991,6 +2067,7 @@ function getIphoneWebAppHtml(build = '') {
 
     // 글자를 길게 눌러 고르는 중에는 화면을 바꾸지 않는다 (선택이 풀리지 않게). 다음 갱신 때 다시 받는다.
     function renderTextLines(data) {
+      appPaper = findPaper(data.lines || []);
       var box = el('termText');
       var sel = window.getSelection ? window.getSelection() : null;
       if (sel && !sel.isCollapsed && box.contains(sel.anchorNode)) return false;
@@ -2322,6 +2399,7 @@ function getIphoneWebAppHtml(build = '') {
   </script>
   <script src="/workspace-ui.js"></script>
   <script src="/clip-ui.js"></script>
+  <script src="/voice-ui.js"></script>
   <script src="/transfer-ui.js"></script>
   <script src="/live-ui.js"></script>
 </body>

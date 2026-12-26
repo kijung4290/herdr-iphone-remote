@@ -52,7 +52,7 @@
     const picked = window.getSelection && !window.getSelection().isCollapsed;
     // 사파리는 단추를 눌러도 입력창이 선택된 채 남는다. 글을 쓰려던 참일 수 있으니 더 오래 기다린다.
     const rest = document.activeElement === $('promptInput') ? 60000 : 5000;
-    return !document.hidden && Date.now() - lastTouch > rest && !window.liveControlOpen && !window.transferBusy && !picked &&
+    return !document.hidden && Date.now() - lastTouch > rest && !window.liveControlOpen && !window.transferBusy && !window.voiceBusy && !picked &&
       !document.body.classList.contains('sheet-open') && !document.querySelector('dialog[open]') && !$('promptInput').value && !$('tfText').value &&
       !$('pane-send').classList.contains('on');
   }
@@ -68,7 +68,8 @@
   // ---- 대화에 사진·파일 붙이기: PC에 올리고 그 경로를 입력창에 넣는다 ----
   const ATTACH_MAX = 50 * 1024 * 1024;
   let attaching = false;
-  function insertPath(path) {
+  // 입력창의 커서 자리에 글을 넣는다 (첨부 경로, 음성으로 말한 글)
+  window.insertPrompt = path => {
     const input = $('promptInput');
     const at = document.activeElement === input ? input.selectionStart : input.value.length;
     const before = input.value.slice(0, at), after = input.value.slice(at);
@@ -76,7 +77,7 @@
     input.value = before + text + after;
     input.setSelectionRange(at + text.length, at + text.length);
     syncSend();
-  }
+  };
   window.attachFiles = async files => {
     files = Array.from(files);
     if (!files.length || attaching) return;
@@ -93,7 +94,7 @@
         const res = await fetch('/api/files/attach?name=' + encodeURIComponent(file.name || '사진.jpg'), { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file });
         const data = await res.json().catch(() => ({}));
         if (!res.ok || !data.ok) throw new Error(data.error || '올리지 못했습니다.');
-        insertPath(data.result.path);
+        insertPrompt(data.result.path);
         done++;
       }
       showToast(done + '개를 붙였습니다. 할 말을 적고 보내세요.');

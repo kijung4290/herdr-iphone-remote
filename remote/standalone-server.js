@@ -42,6 +42,8 @@ function savedRoots() {
 }
 const receiveDest = new ReceiveDest({ file: path.join(process.env.LOCALAPPDATA || '', 'vscode-remote', 'receive-dest.json'), getRoots: savedRoots });
 const { ClipHistory, createClipApi } = require(path.join(extensionDir, 'clip-history.js'));
+const { Speech, createSpeechApi } = require(path.join(extensionDir, 'speech.js'));
+const handleSpeech = createSpeechApi(new Speech({ file: path.join(process.env.LOCALAPPDATA || '', 'vscode-remote', 'speech.json') }));
 const clipHistory = new ClipHistory({
   file: path.join(process.env.LOCALAPPDATA || '', 'vscode-remote', 'clip-history.json'),
   script: path.join(process.env.LOCALAPPDATA || '', 'vscode-remote', 'clipboard-watch.ps1')
@@ -117,7 +119,7 @@ async function handle(req, res) {
     return;
   }
 
-  if (await handleFileTransfer(req, res) || await handleClips(req, res)) return;
+  if (await handleFileTransfer(req, res) || await handleClips(req, res) || await handleSpeech(req, res)) return;
 
   if (req.method === 'GET' && req.url === '/api/state') {
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -143,7 +145,7 @@ async function handle(req, res) {
     return;
   }
 
-  if (req.method === 'GET' && ['/page-kit.js', '/clip-ui.js', '/workspace-ui.js', '/transfer-ui.js', '/live-ui.js', '/workspace-ui.css', '/live-ui.css', '/icon-180.png', '/icon-512.png'].includes(req.url)) {
+  if (req.method === 'GET' && ['/page-kit.js', '/clip-ui.js', '/voice-ui.js', '/workspace-ui.js', '/transfer-ui.js', '/live-ui.js', '/workspace-ui.css', '/live-ui.css', '/icon-180.png', '/icon-512.png'].includes(req.url)) {
     try {
       const types = { '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png' };
       res.writeHead(200, { 'Content-Type': types[path.extname(req.url)] });

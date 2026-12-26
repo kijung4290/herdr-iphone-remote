@@ -18,6 +18,7 @@ const { createLiveControl } = require('./live-control');
 const { PWA_MANIFEST, SERVICE_WORKER_JS, pageBuild, uiText, sendScreenshot } = require('./web-app');
 const { watchForFreePort } = require('./port-watch');
 const { ClipHistory, createClipApi } = require('./clip-history');
+const { Speech, createSpeechApi } = require('./speech');
 const PAGE_BUILD = pageBuild(__dirname, PLATFORM);
 const workspace = new AgentWorkspace(vscode, path.join(process.env.LOCALAPPDATA || __dirname, 'vscode-remote', 'agent-workspace.json'));
 const terminalMirror = new TerminalMirror(vscode, (msg) => logAction(msg));
@@ -26,7 +27,7 @@ const herdr = vscode.herdr ? { list: async () => [], owns: () => false } : new H
 const workspaceRoots = () => (vscode.workspace.workspaceFolders || []).map(f => f.uri.fsPath);
 const outbox = new Outbox(path.join(process.env.LOCALAPPDATA || '', 'vscode-remote', 'outbox'));
 let outboxWatch = null;
-const liveControl = createLiveControl({ script: path.join(process.env.LOCALAPPDATA || '', 'vscode-remote', 'live-control.ps1'), admin: (mode, line) => agentCommand({ cmd: 'live', mode, key: line }), log: msg => logAction(msg) });
+const liveControl = createLiveControl({ script: path.join(process.env.LOCALAPPDATA || '', 'vscode-remote', 'live-control.ps1'), admin: liveAdmin, log: msg => logAction(msg) });
 // 다른 기기에서 받은 것의 기록 (30일). 원격 화면의 '받은파일'에는 저장 폴더 전체가 아니라 이것만 보인다.
 const receivedItems = new Outbox(path.join(process.env.LOCALAPPDATA || '', 'vscode-remote', 'received'), 30 * 24 * 60 * 60 * 1000);
 const receiveDest = new ReceiveDest({
@@ -46,6 +47,8 @@ const handleClips = createClipApi(clipHistory, {
   writeClipboard: text => vscode.env.clipboard.writeText(text),
   paste: async () => String(await pcCommand({ cmd: 'sendkey', key: '^v' }) || '').startsWith('KEY:')
 });
+const speech = new Speech({ file: path.join(process.env.LOCALAPPDATA || '', 'vscode-remote', 'speech.json'), log: msg => logAction(msg) });
+const handleSpeech = createSpeechApi(speech);
 const handleFileTransfer = createFileTransfer({
   outbox,
   receivedItems,
@@ -415,7 +418,7 @@ function agentPump() {
   const job = agent.queue.shift();
   agent.current = job;
   job.sent = true;
-  job.timer = setTimeout(agentFail, jobTimeout(job.req, 4000));
+  job.timer = setTimeout(agentFail, jobTimeout(job.req, 10000)); // 메모리가 모자라면 깨어나는 데 몇 초 걸린다. 일찍 끊으면 계속 처음부터 다시 한다
   agent.sock.write(JSON.stringify(job.req) + '\n');
 }
 
@@ -427,7 +430,7 @@ function agentConnect() {
   const sock = net.connect(AGENT_PORT, '127.0.0.1');
   agent.sock = sock;
   sock.setEncoding('utf8');
-  sock.setTimeout(3500, () => { if (agent.sock === sock && !agent.ready) agentFail(); });
+  sock.setTimeout(9000, () => { if (agent.sock === sock && !agent.ready) agentFail(); });
   sock.on('connect', () => sock.write(token + '\n'));
   sock.on('data', (chunk) => {
     if (agent.sock !== sock) return;
@@ -459,6 +462,13 @@ function agentCommand(req) {
     agent.queue.push({ req, resolve, sent: false });
     agentPump();
   });
+}
+
+// 직접 조작의 한 줄을 도우미에게 맡긴다. 답이 없을 때 '아직 못 보냄'과 '보냈지만 모름'과 '도우미 없음'을 가려 준다.
+async function liveAdmin(mode, line) {
+  const out = await agentCommand({ cmd: 'live', mode, key: line });
+  if (out !== undefined) return out === null ? 'LIVE:lost' : out;
+  return fs.existsSync(AGENT_TOKEN_FILE) ? 'LIVE:waiting' : null;
 }
 
 async function pcCommand(req, kind = 'input') {
@@ -654,7 +664,7 @@ async function handlePushRoute(req, res) {
 
 function serveStatic(req, res) {
   if (req.method !== 'GET') return false;
-  if (['/page-kit.js', '/clip-ui.js', '/workspace-ui.js', '/transfer-ui.js', '/live-ui.js', '/workspace-ui.css', '/live-ui.css'].includes(req.url)) {
+  if (['/page-kit.js', '/clip-ui.js', '/voice-ui.js', '/workspace-ui.js', '/transfer-ui.js', '/live-ui.js', '/workspace-ui.css', '/live-ui.css'].includes(req.url)) {
     try {
       let content = fs.readFileSync(path.join(__dirname, req.url.slice(1)));
       if (req.url.endsWith('.js')) content = uiText(content.toString('utf8'), PLATFORM);
@@ -718,7 +728,7 @@ function startMobileRemoteServer(port = REMOTE_PORT, onPrimaryReady) {
     }
 
     if (serveStatic(req, res)) return;
-    if (await handleFileTransfer(req, res) || await handleClips(req, res)) return;
+    if (await handleFileTransfer(req, res) || await handleClips(req, res) || await handleSpeech(req, res)) return;
     if (req.url.startsWith('/api/push/') || req.url === '/api/notify') {
       if (await handlePushRoute(req, res)) return;
     }
@@ -1378,6 +1388,7 @@ function deactivate() {
   try { fs.unwatchFile(__filename); } catch (e) {}
   liveControl.close();
   clipHistory.stop();
+  speech.stop();
   if (portWatch) { portWatch.stop(); portWatch = null; }
   if (outboxWatch) { outboxWatch.close(); outboxWatch = null; }
   if (remoteServer) { remoteServer.close(); remoteServer = null; }

@@ -88,19 +88,20 @@
       $('liveScreen').textContent = '모니터 ' + (screen + 1);
     }
     if (m.locked !== undefined) { locked = m.locked; notice(locked ? LOCKED : ''); }
-    if (m.barred !== undefined) showBarred(m.barred);
+    if (m.barred !== undefined) showBarred(m.barred, m.waiting);
     if (m.barred || m.blocked) { held = 0; cursor = seen; layout(); } // 실제로는 커서가 안 움직였다
     if (m.blocked) clickAsAdmin();
   }
 
-  function showBarred(by) {
+  function showBarred(by, waiting) {
     const box = $('liveBarred');
     box.hidden = !by;
     const bank = /^TEWeb/i.test(by || '');
-    box.textContent = !by ? '' : bank
+    box.textContent = !by ? '' : waiting
+      ? 'PC가 바빠 입력을 준비하고 있습니다. 누른 것은 잠시 뒤 들어갑니다.' : bank
       ? '은행 보안 프로그램(' + by + ')이 PC의 마우스와 키보드 입력을 막고 있습니다. 채팅으로 보내는 글은 지금도 됩니다.'
-      : (by === 'Idle' || by === '?' ? 'PC 맨 앞에 열린 창이 없어' : 'PC 맨 앞에 있는 창(' + by + ') 때문에') + ' 입력이 막혔습니다.';
-    if (by) {
+      : by === 'Idle' || by === '?' ? 'PC 맨 앞에 열린 창이 없어 입력이 막혔습니다.' : 'PC가 마우스와 키보드 입력을 받지 않고 있습니다 (맨 앞 창: ' + by + ').';
+    if (by && !waiting) {
       const b = document.createElement('button');
       b.type = 'button';
       b.id = 'liveUnlock';

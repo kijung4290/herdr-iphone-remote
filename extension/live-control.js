@@ -51,28 +51,38 @@ function toLines(m) {
 }
 
 // 일반 권한 입력이 막혔을 때 쓰는 길. 관리자 도우미는 하나씩 답하므로, 밀린 이동은 합쳐서 늦어지지 않게 한다.
-function createAdminQueue(admin, onState) {
-  let queue = [], running = false;
+// PC 메모리가 모자라면 도우미가 깨어나는 데 몇 초 걸린다. 그동안 누른 것은 버리지 않고 기다렸다가 넣는다.
+const STALE_MS = 6000; // 이보다 오래된 누르기는 화면이 이미 바뀌었을 수 있어 넣지 않는다
+function createAdminQueue(admin, onState, retryMs = 400) {
+  let queue = [], running = false, current = null;
   async function run() {
     running = true;
     while (queue.length) {
-      const { mode, line } = queue.shift();
+      const job = current = queue.shift(), press = /^(b \d|k \d+ \d) 1$|^t /.test(job.line);
       let out = null;
-      try { out = await admin(mode, line); } catch (_) {}
-      onState(out === 'LIVE:ok' ? 'ok' : out === 'LIVE:blocked' ? 'blocked' : 'missing');
+      for (;;) {
+        if (job.dropped || (press && Date.now() - job.at > STALE_MS)) { out = 'stale'; break; }
+        try { out = await admin(job.mode, job.line); } catch (_) { out = null; }
+        // 'LIVE:waiting'은 도우미에 아직 보내지 못한 것이라 다시 해도 두 번 눌리지 않는다. 보낸 뒤 답이 없는 것(LIVE:lost)은 다시 하지 않는다.
+        if (out !== 'LIVE:waiting' || Date.now() - job.at > STALE_MS) break;
+        onState('waiting');
+        await new Promise(r => setTimeout(r, retryMs));
+      }
+      if (out !== 'stale') onState({ 'LIVE:ok': 'ok', 'LIVE:blocked': 'blocked', 'LIVE:waiting': 'waiting', 'LIVE:lost': 'waiting' }[out] || 'missing');
     }
     running = false;
   }
   return {
     push(mode, line) {
       const last = queue[queue.length - 1], [type, x, y] = line.split(' ');
+      if (type === 'h' && running) return; // 이미 묻고 있으면 확인을 더 쌓지 않는다
       if (last && last.mode === mode && last.line.startsWith(type + ' ') && 'mrw'.includes(type)) {
         const old = last.line.split(' ');
         last.line = type === 'm' ? line : `${type} ${Number(old[1]) + Number(x)} ${Number(old[2]) + Number(y)}`;
-      } else queue.push({ mode, line });
+      } else queue.push({ mode, line, at: Date.now() });
       if (!running) run();
     },
-    clear() { queue = []; }
+    clear() { queue = []; if (current) current.dropped = true; } // 기다리던 것도 나중에 눌리지 않게 버린다
   };
 }
 
@@ -94,21 +104,24 @@ function createLiveControl({ script, admin = null, log = () => {}, start = () =>
 
   function begin(ws) {
     if (session) end(session, 4001);
-    const s = { ws, proc: start(), done: false, count: {}, screen: 0, barred: '', viaAdmin: false, shown: '' };
+    const s = { ws, proc: start(), done: false, count: {}, screen: 0, barred: '', viaAdmin: false, helper: '', shown: '', beats: 0 };
     // 화면에는 관리자 도우미로도 안 될 때만 막혔다고 알린다
-    const show = by => { if (by === s.shown) return; s.shown = by; ws.send(Buffer.from('\u0002' + JSON.stringify({ barred: by }))); };
+    const show = (by, waiting = false) => { const now = by && by + waiting; if (now === s.shown) return; s.shown = now; ws.send(Buffer.from('\u0002' + JSON.stringify({ barred: by, waiting }))); };
     const queue = admin && createAdminQueue(admin, state => {
       if (s.done || !s.barred) return;
       const ok = state === 'ok';
-      if (ok && !s.viaAdmin) log(`live control: admin input (${s.barred})`);
+      if (state !== s.helper) log(ok ? `live control: admin input (${s.barred})` : `live control: helper ${state} (front ${s.barred})`);
+      s.helper = state;
       s.viaAdmin = ok;
-      show(ok ? '' : s.barred);
+      show(ok ? '' : s.barred, state === 'waiting');
     });
+    if (queue) queue.push('mon1', 'h'); // 필요해지기 전에 도우미를 깨워 둔다
     s.release = () => { if (queue && s.barred) { queue.clear(); queue.push('mon1', 'x'); } };
     const onBarred = by => {
       s.barred = by;
+      s.helper = '';
       if (by && queue) { s.proc.stdin.write('x\n'); queue.push('mon1', 'h'); } // 관리자 도우미로는 되는지 먼저 물어본다
-      else { if (s.viaAdmin) { queue.clear(); queue.push('mon1', 'x'); s.viaAdmin = false; } show(by); }
+      else { if (queue && (s.viaAdmin || s.shown)) { queue.clear(); queue.push('mon1', 'x'); s.viaAdmin = false; } show(by); }
     };
     session = s;
     log('live control: start');
@@ -149,10 +162,12 @@ function createLiveControl({ script, admin = null, log = () => {}, start = () =>
       if (!lines.length || s.done) return;
       const own = ['a', 's'].includes(m[0]);
       if (s.barred && queue && !own) {
-        // 막힌 동안에는 1초마다 오는 'h'로 도우미가 되는지 다시 확인한다
-        if (s.viaAdmin || m[0] === 'h') lines.forEach(line => queue.push('mon' + (s.screen + 1), line));
-        if (s.viaAdmin && m[0] !== 'h') return;
-      }
+        // 막힌 동안에는 1초마다 오는 'h'로 도우미가 되는지 다시 확인한다.
+        // 도우미가 안 된다고 답했을 때(blocked·missing)만 일반 권한 쪽으로 보내고, 아직 답을 기다리는 중이면 도우미 줄에 세운다.
+        const viaHelper = s.viaAdmin || s.helper === '' || s.helper === 'waiting';
+        if (viaHelper || m[0] === 'h') lines.forEach(line => queue.push('mon' + (s.screen + 1), line));
+        if (viaHelper && m[0] !== 'h') return;
+      } else if (queue && m[0] === 'h' && ++s.beats % 5 === 0) queue.push('mon1', 'h'); // 쉬는 동안 다시 잠들지 않게 한다
       s.proc.stdin.write(lines.join('\n') + '\n');
     });
     ws.on('close', () => end(s, 1000));
