@@ -14,7 +14,9 @@
   // 휴대폰 클립보드에 넣는다. 사파리는 누른 순간에 쓰기를 시작해야 허락하므로, 글을 받아 오는 중이면 나중에 채워 넣는다.
   window.copyText = async text => {
     if (typeof text !== 'string' && window.ClipboardItem && navigator.clipboard.write) {
-      await navigator.clipboard.write([new ClipboardItem({ 'text/plain': Promise.resolve(text).then(t => new Blob([t], { type: 'text/plain' })) })]);
+      const blob = Promise.resolve(text).then(t => new Blob([t], { type: 'text/plain' }));
+      blob.catch(() => {}); // 권한이 먼저 거절되면 브라우저가 이후의 응답 오류를 받지 않는다
+      await navigator.clipboard.write([new ClipboardItem({ 'text/plain': blob })]);
     } else await navigator.clipboard.writeText(await text);
   };
 
@@ -52,7 +54,7 @@
     const picked = window.getSelection && !window.getSelection().isCollapsed;
     // 사파리는 단추를 눌러도 입력창이 선택된 채 남는다. 글을 쓰려던 참일 수 있으니 더 오래 기다린다.
     const rest = document.activeElement === $('promptInput') ? 60000 : 5000;
-    return !document.hidden && Date.now() - lastTouch > rest && !window.liveControlOpen && !window.transferBusy && !window.voiceBusy && !picked &&
+    return !document.hidden && Date.now() - lastTouch > rest && !window.liveControlOpen && !window.transferBusy && !window.clipboardBusy && !window.voiceBusy && !picked &&
       !document.body.classList.contains('sheet-open') && !document.querySelector('dialog[open]') && !$('promptInput').value && !$('tfText').value &&
       !$('pane-send').classList.contains('on');
   }

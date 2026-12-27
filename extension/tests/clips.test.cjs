@@ -74,7 +74,7 @@ test('old and excess texts go away, and text borrowed while typing remotely is i
 });
 
 test('the phone can list, copy, paste, pin and delete, and other sites cannot read it', async t => {
-  const calls = []; let pasted = 'KEY:^v';
+  const calls = []; let pasted = 'CTRL:V';
   const app = await loadExtension(async r => { calls.push(r.key || r.cmd); return pasted; });
   t.after(() => app.close());
   let clip = ''; app.vscode.env = { clipboard: { readText: async () => clip, writeText: async v => { clip = v; } } };

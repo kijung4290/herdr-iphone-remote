@@ -51,7 +51,7 @@ const clipHistory = new ClipHistory({
 const writeClipboard = text => runClipboard('Set-Clipboard -Value ([Console]::In.ReadToEnd())', text);
 const handleClips = createClipApi(clipHistory, {
   writeClipboard,
-  paste: async () => String(await runPcControl(['-Cmd', 'sendkey', '-KeyName', '^v']) || '').startsWith('KEY:')
+  paste: async () => ['CTRL:V', 'KEY:^v'].includes(await runPcControl(['-Cmd', 'sendkey', '-KeyName', '^v']))
 });
 const handleFileTransfer = createFileTransfer({
   outbox,

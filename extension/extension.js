@@ -45,7 +45,7 @@ const clipHistory = new ClipHistory({
 });
 const handleClips = createClipApi(clipHistory, {
   writeClipboard: text => vscode.env.clipboard.writeText(text),
-  paste: async () => String(await pcCommand({ cmd: 'sendkey', key: '^v' }) || '').startsWith('KEY:')
+  paste: async () => pasteKeySent(await pcCommand({ cmd: 'sendkey', key: '^v' }))
 });
 const speech = new Speech({ file: path.join(process.env.LOCALAPPDATA || '', 'vscode-remote', 'speech.json'), log: msg => logAction(msg) });
 const handleSpeech = createSpeechApi(speech);
@@ -512,6 +512,25 @@ function logAction(line) {
   try { fs.appendFileSync(ACTION_LOG, new Date().toISOString() + ' ' + line + '\n'); } catch (e) {}
 }
 
+function pasteKeySent(reply) {
+  return reply === 'CTRL:V' || reply === 'KEY:^v';
+}
+
+// 같은 글을 다시 복사해도 바뀌는 Windows 클립보드 번호로 이전 복사본을 걸러 낸다.
+async function clipboardVersion(previous) {
+  const version = await pcCommand({ cmd: 'clipversion', key: previous || '' });
+  if (!/^SEQ:[1-9][0-9]*$/.test(version)) throw new Error('PC 클립보드 변경을 확인하지 못했어요.');
+  return version;
+}
+
+async function readSelection(before) {
+  const after = await clipboardVersion(before);
+  if (after === before) return '';
+  const text = await vscode.env.clipboard.readText();
+  if (await clipboardVersion() !== after) throw new Error('복사하는 동안 PC 클립보드가 바뀌었어요. 다시 선택해 주세요.');
+  return text || '';
+}
+
 // 현재 클릭한 일반 윈도우 프로그램(카톡 비밀번호, 크롬, 메모장, 한글 등)에 한 글자씩 키보드 타이핑 + 엔터
 // (카카오톡 비밀번호 칸 등은 Ctrl+V 붙여넣기와 SendKeys 특수문자를 차단하므로 typetext로 실제 키 입력)
 async function typeIntoActiveWindow(text, pressEnter = true) {
@@ -900,6 +919,7 @@ function startMobileRemoteServer(port = REMOTE_PORT, onPrimaryReady) {
               throw new Error('드래그할 화면 또는 좌표가 올바르지 않습니다.');
             }
             const copy = data.copy !== false;
+            const before = copy ? await clipboardVersion() : null;
             const endSpec = `${data.relX2.toFixed(4)},${data.relY2.toFixed(4)}`;
             const out = await pcCommand({
               cmd: copy ? 'drag' : 'dragonly',
@@ -909,10 +929,7 @@ function startMobileRemoteServer(port = REMOTE_PORT, onPrimaryReady) {
               key: endSpec
             });
             result = { dragged: !!out?.startsWith('DRAGGED:'), blockedBy: out?.match(/^BLOCKED:(.*)$/)?.[1] || null };
-            if (copy && result.dragged) {
-              await new Promise((r) => setTimeout(r, 110));
-              result.text = (await vscode.env.clipboard.readText()) || '';
-            }
+            if (copy && result.dragged) result.text = await readSelection(before);
             logAction(`drag ${mode} ${data.relX1.toFixed(3)},${data.relY1.toFixed(3)}->${endSpec} -> ${out}`);
           } else if (data.action === 'pressNo') {
             const out = await pcCommand({ cmd: 'pressno' }, 'dialog');
@@ -937,24 +954,26 @@ function startMobileRemoteServer(port = REMOTE_PORT, onPrimaryReady) {
             const out = await pcCommand({ cmd: 'winkey', key: name });
             result = { ok: !!(out && out.startsWith('WINKEY:')) };
           } else if (data.action === 'pcCopy') {
-            await pcCommand({ cmd: 'sendkey', key: '^c' });
-            await new Promise((r) => setTimeout(r, 120));
-            const clip = await vscode.env.clipboard.readText();
-            result = { text: clip || '' };
+            const before = await clipboardVersion();
+            const sent = await pcCommand({ cmd: 'sendkey', key: '^c' });
+            if (sent !== 'CTRL:C' && sent !== 'KEY:^c') throw new Error('PC에 복사 키를 보냈는지 확인하지 못했어요.');
+            result = { text: await readSelection(before) };
           } else if (data.action === 'getClipboard') {
             const clip = await vscode.env.clipboard.readText();
             result = { text: clip || '' };
           } else if (data.action === 'pcPaste') {
-            if (!data.typeMode && typeof data.text === 'string' && data.text.length > 0) {
-              await vscode.env.clipboard.writeText(data.text);
-            }
+            const fromPc = data.source === 'pc';
+            const text = typeof data.text === 'string' ? data.text : '';
+            if (fromPc && (text || data.typeMode)) throw new Error('붙여넣을 대상을 하나만 골라 주세요.');
+            if (!fromPc && !text) throw new Error('입력창에 붙여넣을 글을 먼저 넣어 주세요.');
             if (data.typeMode) {
-              const txt = (typeof data.text === 'string' && data.text.length > 0)
-                ? data.text
-                : (await vscode.env.clipboard.readText());
-              await typeIntoActiveWindow(txt, false);
+              if (/[\x00-\x1f\x7f]/.test(text)) throw new Error('직접 입력은 탭과 줄바꿈이 없는 한 줄만 가능합니다.');
+              await typeIntoActiveWindow(text, false);
             } else {
-              await pcCommand({ cmd: 'sendkey', key: '^v' });
+              if (!fromPc) await vscode.env.clipboard.writeText(text);
+              if (!pasteKeySent(await pcCommand({ cmd: 'sendkey', key: '^v' }))) {
+                throw new Error('PC 붙여넣기 응답이 없어요. PC 화면을 먼저 확인해 주세요.');
+              }
             }
             result = { ok: true };
           } else if (data.action === 'mouseWheel') {

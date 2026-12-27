@@ -27,6 +27,8 @@ public class WinMouse {
     [DllImport("user32.dll")]
     public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")]
+    public static extern uint GetClipboardSequenceNumber();
+    [DllImport("user32.dll")]
     public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
     [DllImport("user32.dll")]
     public static extern IntPtr FindWindow(string c, string t);
@@ -597,12 +599,23 @@ function Invoke-PcCommand([string]$c, [string]$m, [double]$rx, [double]$ry, [str
         "unlockclick" { return Invoke-UnlockClick }
         "winkey" { return Invoke-WinKey $key }
         "live" { return Invoke-LiveLine $m $key }
+        "clipversion" {
+            # 클립보드가 늦게 바뀌는 앱은 잠시 기다리고, 지연 렌더링은 한 번 요청한다.
+            if ($key) {
+                for ($i = 0; $i -lt 20; $i++) {
+                    Start-Sleep -Milliseconds 40
+                    if ("SEQ:$([WinMouse]::GetClipboardSequenceNumber())" -ne $key) { break }
+                    if ($i -eq 2) { Get-Clipboard -Raw -ErrorAction SilentlyContinue | Out-Null }
+                }
+            }
+            return "SEQ:$([WinMouse]::GetClipboardSequenceNumber())"
+        }
         "clipget" {
-            $text = Get-Clipboard -Raw
+            $text = Get-Clipboard -Raw -ErrorAction Stop
             return "CLIP:" + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]$text))
         }
         "clipset" {
-            Set-Clipboard -Value ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($key)))
+            Set-Clipboard -ErrorAction Stop -Value ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($key)))
             return "CLIPSET"
         }
         "inputcheck" { return $(if (Test-InputAllowed) { "INPUT:ok" } else { "INPUT:blocked" }) }

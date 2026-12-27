@@ -489,7 +489,22 @@ function getIphoneWebAppHtml(build = '') {
       background: var(--fill); color: var(--label); font-size: 12.5px; font-weight: 600;
       white-space: nowrap; text-align: center;
     }
-    #pane-cmd .clip-btn { display: flex; align-items: center; justify-content: center; gap: 5px; word-break: keep-all; }
+    #pane-cmd .clip-btn { display: flex; align-items: center; justify-content: center; gap: 5px; word-break: keep-all; white-space: normal; font-size: 13px; }
+    #pane-cmd .clip-bar { grid-template-columns: 1.3fr 1fr .85fr; }
+    #pane-cmd .clip-bar.pairs { grid-template-columns: 1fr 1fr; }
+    .clip-section + .clip-section { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--sep); }
+    .clip-label { display: flex; justify-content: space-between; flex-wrap: wrap; align-items: center; gap: 4px; font-size: 13px; font-weight: 650; margin: 0 2px 8px; }
+    .clip-label span { color: var(--label-2); font-size: 12px; font-weight: 500; }
+    @media (max-width: 374px) {
+      #pane-cmd .clip-bar:not(.pairs) svg { display: none; }
+      #pane-cmd .clip-btn { font-size: 12px; gap: 3px; }
+    }
+    @media (max-height: 640px) and (orientation: portrait) {
+      #pane-cmd > .group-title:first-child { margin-top: 5px; }
+      #pane-cmd > .group-title:first-child + .card { padding-block: 6px; }
+      .clip-section + .clip-section { margin-top: 6px; padding-top: 5px; }
+      .clip-label { margin-bottom: 4px; }
+    }
     .clip-btn svg { flex: none; width: 16px; height: 16px; }
     .clip-btn.primary { background: var(--accent-fill); color: var(--blue); }
     .clip-btn.clear { color: var(--label-2); }
@@ -918,13 +933,29 @@ function getIphoneWebAppHtml(build = '') {
   <section class="tab-pane" id="pane-cmd">
     <div class="group-title">복사 · 붙여넣기</div>
     <div class="card">
-      <div class="clip-bar" aria-label="복사 및 붙여넣기 빠른 도구">
-        <button class="clip-btn" onclick="startPartialSelect()"><svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M4 9V4h5m6 0h5v5m-5 11h5v-5m-16 0v5h5M8 12h8"/></svg>일부 선택</button>
-        <button class="clip-btn" onclick="doSelectAll()"><svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M4 4h16v16H4zM8 12l3 3 5-6"/></svg>전체 선택</button>
-        <button class="clip-btn" onclick="doPcCopy()"><svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M4 16v4h16v-4M12 3v12m-5-5 5 5 5-5"/></svg>PC → 폰</button>
-        <button class="clip-btn primary" onclick="doPcPaste(false)"><svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M4 16v4h16v-4M12 15V3m-5 5 5-5 5 5"/></svg>PC에 붙이기</button>
-        <button class="clip-btn" onclick="doPcPaste(true)"><svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M13 11a5 5 0 1 1 2 2l-7 7H4v-4zM17 7h.01"/></svg>비번 입력</button>
-        <button class="clip-btn clear" onclick="clearPromptInput()"><svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M9 5h12v14H9l-6-7zM12 9l6 6m-6 0 6-6"/></svg>입력 지우기</button>
+      <div class="clip-section">
+        <div class="clip-label">입력창 <span id="draftState"></span></div>
+        <div class="clip-bar" role="group" aria-label="폰과 입력창">
+          <button class="clip-btn primary" id="phonePaste" onclick="pastePhone()"><svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M6 4q0-2 2-2h8q2 0 2 2v16q0 2-2 2H8q-2 0-2-2zM11 18h2"/></svg>폰에서 붙이기</button>
+          <button class="clip-btn" id="phoneCopy" data-draft onclick="copyDraft()"><svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M8 8h12v13H8zM4 16V3h11"/></svg>폰에 복사</button>
+          <button class="clip-btn clear" id="draftClear" data-draft onclick="clearPromptInput()"><svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M9 5h12v14H9l-6-7zM12 9l6 6m-6 0 6-6"/></svg>지우기</button>
+        </div>
+      </div>
+      <div class="clip-section">
+        <div class="clip-label">PC에서 가져오기 <span>입력창에 추가</span></div>
+        <div class="clip-bar pairs" role="group" aria-label="PC에서 입력창으로 가져오기">
+          <button class="clip-btn" onclick="startPartialSelect()"><svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M4 9V4h5m6 0h5v5m-5 11h5v-5m-16 0v5h5M8 12h8"/></svg>일부 선택</button>
+          <button class="clip-btn" onclick="doSelectAll()"><svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M4 4h16v16H4zM8 12l3 3 5-6"/></svg>전체 선택</button>
+          <button class="clip-btn primary" id="pcCopy" onclick="doPcCopy()"><svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M4 16v4h16v-4M12 3v12m-5-5 5 5 5-5"/></svg>선택 복사 → 폰</button>
+          <button class="clip-btn" id="pcRead" onclick="readPcClipboard()"><svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M9 3h6v4H9zM8 5H5v16h14V5h-3M9 12h6m-6 4h4"/></svg>PC 복사본 읽기</button>
+        </div>
+      </div>
+      <div class="clip-section">
+        <div class="clip-label">입력창 → PC <span>마지막으로 누른 PC 창</span></div>
+        <div class="clip-bar pairs" role="group" aria-label="입력창에서 PC 창으로 보내기">
+          <button class="clip-btn primary" id="pcPaste" data-draft onclick="doPcPaste(false)"><svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M4 16v4h16v-4M12 15V3m-5 5 5-5 5 5"/></svg>붙여넣기</button>
+          <button class="clip-btn" id="pcType" data-draft onclick="doPcPaste(true)"><svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M13 11a5 5 0 1 1 2 2l-7 7H4v-4zM17 7h.01"/></svg>한 줄 타이핑</button>
+        </div>
       </div>
     </div>
 
@@ -1163,8 +1194,8 @@ function getIphoneWebAppHtml(build = '') {
     <div class="lp-row">
       <button class="lp-btn act" onclick="fireLpSpotRightClick()">📍 여기우클릭<small>1회 즉시</small></button>
       <button class="lp-btn act" onclick="lpCopy()">📋 복사→폰<small>Ctrl+C</small></button>
-      <button class="lp-btn act" onclick="lpPaste(false)">📥 붙여넣기<small>Ctrl+V</small></button>
-      <button class="lp-btn act" onclick="lpPaste(true)">🔑 비번입력<small>타이핑</small></button>
+      <button class="lp-btn act" onclick="lpPaste(false)">📥 붙여넣기<small>입력창 글</small></button>
+      <button class="lp-btn act" onclick="lpPaste(true)">🔑 타이핑<small>한 줄 입력</small></button>
     </div>
   </div>
 
@@ -1323,13 +1354,14 @@ function getIphoneWebAppHtml(build = '') {
         ['backspace', '⌫', '지우기'], ['delete', 'Del', '오른쪽 삭제'],
         ['upPage', 'PgUp', '이전 쪽', function () { scrollTerm('upPage'); }],
         ['downPage', 'PgDn', '다음 쪽', function () { scrollTerm('downPage'); }],
-        ['yes', '예', 'y + Enter'], ['no', '아니요', 'n + Enter'], ['ctrlc', 'Ctrl+C', '작업 중단']
+        ['yes', '예', 'y + Enter'], ['no', '아니요', 'n + Enter'], ['ctrlc', 'Ctrl+C', '작업 중단'], ['phonePaste', '폰 복사본', '입력창에', pastePhone]
       ],
       pc: [
         ['enter', 'Enter', '실행', '{ENTER}'], ['tab', 'Tab', '탭', '{TAB}'], ['shifttab', '⇧ Tab', '이전 칸', '+{TAB}'], ['esc', 'Esc', '취소', '{ESC}'],
         ['left', '←', '왼쪽', '{LEFT}'], ['up', '↑', '위', '{UP}'], ['down', '↓', '아래', '{DOWN}'], ['right', '→', '오른쪽', '{RIGHT}'],
         ['home', 'Home', '처음', '{HOME}'], ['end', 'End', '끝', '{END}'], ['backspace', '⌫', '지우기', '{BACKSPACE}'], ['delete', 'Del', '오른쪽 삭제', '{DELETE}'],
-        ['all', 'Ctrl+A', '전체 선택', '^a'], ['copy', 'Ctrl+C', '복사 → 폰', doPcCopy], ['cut', 'Ctrl+X', '잘라내기', '^x'], ['paste', 'Ctrl+V', 'PC에 붙이기', function () { doPcPaste(false); }],
+        ['all', 'Ctrl+A', '전체 선택', '^a'], ['copy', 'Ctrl+C', '복사 → 폰', doPcCopy], ['cut', 'Ctrl+X', '잘라내기', '^x'], ['paste', 'Ctrl+V', '입력창 글', function () { doPcPaste(false); }],
+        ['nativePaste', 'Ctrl+V', 'PC 복사본', pastePcClipboard], ['phonePaste', '폰 복사본', '입력창에', pastePhone],
         ['undo', 'Ctrl+Z', '되돌리기', '^z'], ['redo', 'Ctrl+Y', '다시 실행', '^y'], ['save', 'Ctrl+S', '저장', '^s'],
         ['desktop', 'Win D', '바탕화면', function () { winKey('showdesktop', '모든 창 최소화 또는 복원'); }],
         ['upPage', 'PgUp', '이전 쪽', '{PGUP}'], ['downPage', 'PgDn', '다음 쪽', '{PGDN}'],
@@ -1667,42 +1699,117 @@ function getIphoneWebAppHtml(build = '') {
       postAction({ action: 'mouseClick', mode: captureMode, relX: s.relX, relY: s.relY, clickType: 'right' }, '우클릭 전송');
     }
 
-    function clearPromptInput() {
-      var inp = el('promptInput');
-      if (!inp) return;
-      inp.value = '';
+    var clipboardBusy = false;
+    function syncClipboard() {
+      var input = el('promptInput'), empty = !input.value;
+      el('draftState').textContent = clipboardBusy ? '처리 중…' : empty ? '비어 있음' :
+        input.selectionStart !== input.selectionEnd ? '일부 선택됨' : '작성 중';
+      document.querySelectorAll('#pane-cmd .clip-btn').forEach(function (button) {
+        button.disabled = clipboardBusy || sendingInput || (empty && button.hasAttribute('data-draft'));
+      });
+    }
+    el('promptInput').addEventListener('select', syncClipboard);
+    el('promptInput').addEventListener('selectionchange', syncClipboard);
+
+    async function clipboardTask(run) {
+      if (clipboardBusy || sendingInput) { showToast('이전 입력을 처리하고 있어요.'); return; }
+      clipboardBusy = true;
       syncSend();
-      inp.focus();
+      try { await run(); }
+      finally { clipboardBusy = false; syncSend(); }
+    }
+
+    function clearPromptInput() {
+      var input = el('promptInput');
+      if (!input.value || !confirm('입력창에 작성한 글을 모두 지울까요?')) return;
+      input.value = '';
+      syncSend();
+      showToast('입력창을 비웠어요.');
+    }
+
+    // 응답이 오는 동안 바꾼 초안은 그대로 둔다. PC에서 가져온 글은 선택한 부분도 지우지 않는다.
+    function draftAtCursor() {
+      var input = el('promptInput');
+      return { value: input.value, start: input.selectionStart, end: input.selectionEnd };
+    }
+    function insertClipboard(draft, text, replaceSelection) {
+      var input = el('promptInput');
+      if (input.value !== draft.value) return false;
+      input.setRangeText(text, replaceSelection ? draft.start : draft.end, draft.end, 'end');
+      input.scrollTop = input.scrollHeight;
+      syncSend();
+      return true;
+    }
+    function pastePhone() {
+      return clipboardTask(async function () {
+        var draft = draftAtCursor(), text;
+        try { text = await navigator.clipboard.readText(); }
+        catch (_) {
+          showToast('폰에서 읽지 못했어요. 입력창을 길게 눌러 붙여넣기를 선택하세요.');
+          return;
+        }
+        if (!text) { showToast('폰에 복사된 글이 없어요.'); return; }
+        showToast(insertClipboard(draft, text, true) ? '입력창에 붙였어요.' : '작성 중인 글이 바뀌어 붙여넣기를 멈췄어요.');
+      });
+    }
+    function copyDraft() {
+      return clipboardTask(async function () {
+        var draft = draftAtCursor(), selected = draft.start !== draft.end;
+        var text = selected ? draft.value.slice(draft.start, draft.end) : draft.value;
+        if (!text) { showToast('입력창이 비어 있어요.'); return; }
+        try {
+          await copyText(text);
+          showToast(selected ? '선택한 글을 폰에 복사했어요.' : '입력창 글을 폰에 복사했어요.');
+        } catch (_) { showToast('입력창의 글을 길게 눌러 복사를 선택하세요.'); }
+      });
     }
 
     function doSelectAll() {
-      postAction({ action: 'pcKey', key: '^a' }, '전체선택 (Ctrl+A)');
+      postAction({ action: 'pcKey', key: '^a' }, 'PC 전체 선택 키를 보냈어요.');
     }
-
-    async function doPcCopy() {
-      var data = await postAction({ action: 'pcCopy' });
-      var txt = data && data.result && typeof data.result.text === 'string' ? data.result.text : null;
-      if (txt !== null) {
-        if (txt.length > 0) {
-          var inp = el('promptInput');
-          if (inp) { inp.value = txt; syncSend(); }
-          if (navigator.clipboard && navigator.clipboard.writeText) {
-            try { await navigator.clipboard.writeText(txt); } catch (e) {}
-          }
-          showToast('PC에서 복사해 입력창에 가져왔어요');
-        } else {
-          showToast('PC 복사 (Ctrl+C) 완료');
+    function doPcCopy() { return receivePcText({ action: 'pcCopy' }, true); }
+    function readPcClipboard() { return receivePcText({ action: 'getClipboard' }, false); }
+    function receivePcText(payload, toPhone) {
+      return clipboardTask(async function () {
+        var draft = draftAtCursor();
+        var request = postAction(payload);
+        // 사파리의 탭 제스처가 유효한 동안 쓰기를 시작한다. 실패하거나 빈 응답이면 폰의 기존 글을 유지한다.
+        var received = request.then(function (data) {
+          var result = data && data.result;
+          if (!result || result.dragged === false || typeof result.text !== 'string' || !result.text) throw new Error('복사할 글 없음');
+          return result.text;
+        });
+        var copied = toPhone && copyText(received).then(function () { return true; }, function () { return false; });
+        var text;
+        try { text = await received; }
+        catch (_) {
+          if (await request) showToast(toPhone ? '새로 복사한 글이 없어요. PC에서 글을 선택해 주세요.' : 'PC에 복사된 글이 없어요.');
+          return;
         }
-      } else {
-        await postAction({ action: 'pcKey', key: '^c' }, 'PC 복사 (Ctrl+C)');
-      }
+        var inserted = insertClipboard(draft, text, false);
+        if (!toPhone) showToast(inserted ? 'PC 복사본을 입력창에 넣었어요.' : '작성 중인 글이 바뀌어 가져오기를 멈췄어요.');
+        else if (await copied) showToast(inserted ? '폰에 복사하고 입력창에 넣었어요.' : '폰에 복사했어요. 수정 중인 글은 그대로 뒀어요.');
+        else showToast(inserted ? '입력창에만 넣었어요. 폰에 복사를 눌러 주세요.' : 'PC에서 복사했어요. PC 복사본 읽기를 눌러 주세요.');
+      });
     }
 
-    async function doPcPaste(typeMode) {
-      var inp = el('promptInput');
-      var txt = inp && inp.value ? inp.value : '';
-      var label = typeMode ? '비번 타이핑 붙여넣기 완료' : 'PC에 붙여넣기 (Ctrl+V)';
-      await postAction({ action: 'pcPaste', text: txt, typeMode: !!typeMode }, label);
+    function pastePcClipboard() {
+      return clipboardTask(async function () {
+        await postAction({ action: 'pcPaste', source: 'pc' }, 'PC 복사본 붙여넣기 키를 보냈어요.');
+      });
+    }
+    function doPcPaste(typeMode) {
+      return clipboardTask(async function () {
+        var text = el('promptInput').value;
+        if (!text) { showToast('먼저 입력창에 글을 넣어 주세요.'); return; }
+        if (typeMode && /[\\x00-\\x1f\\x7f]/.test(text)) {
+          showToast('한 줄 타이핑에는 탭과 줄바꿈을 넣을 수 없어요. 붙여넣기를 사용하세요.');
+          return;
+        }
+        if (/[\\r\\n]/.test(text) && !confirm('줄바꿈이 있어 PC에서 명령이 실행될 수 있어요. 마지막으로 누른 PC 창에 붙일까요?')) return;
+        await postAction({ action: 'pcPaste', text: text, typeMode: !!typeMode },
+          typeMode ? '엔터 없이 PC에 입력했어요.' : '입력창 글을 PC에 복사하고 붙여넣기 키를 보냈어요.');
+      });
     }
 
     function lpSelectAll() { closeLpMenu(); doSelectAll(); }
@@ -1954,29 +2061,8 @@ function getIphoneWebAppHtml(build = '') {
         }
         var p1 = selStart;
         hideSelPin();
-        postAction({ action: 'mouseDrag', mode: captureMode, relX1: p1.relX, relY1: p1.relY, relX2: relX, relY2: relY })
-          .then(async function (data) {
-            if (!data) return;
-            if (data.result && data.result.dragged === false) {
-              showToast('PC에서 선택한 구간을 복사하지 못했어요');
-              return;
-            }
-            var txt = data.result && typeof data.result.text === 'string' ? data.result.text : null;
-            if (txt !== null) {
-              if (txt.length > 0) {
-                var inp = el('promptInput');
-                if (inp) { inp.value = txt; syncSend(); }
-                if (navigator.clipboard && navigator.clipboard.writeText) {
-                  try { await navigator.clipboard.writeText(txt); } catch (err) {}
-                }
-                showToast('✂️ 선택한 구간을 복사해 입력창에 가져왔어요');
-              } else {
-                showToast('✂️ 구간 선택·복사 완료');
-              }
-            } else {
-              await postAction({ action: 'mouseClick', mode: captureMode, relX: relX, relY: relY, clickType: 'shift' },
-                '✂️ 구간 선택·복사 (Ctrl+C) 완료');
-            }
+        receivePcText({ action: 'mouseDrag', mode: captureMode, relX1: p1.relX, relY1: p1.relY, relX2: relX, relY2: relY }, true)
+          .finally(function () {
             if (clickType === 'select' && !selStart) setClickType('left');
           });
         return;
@@ -1998,7 +2084,8 @@ function getIphoneWebAppHtml(build = '') {
     var sendingInput = false;
     function syncSend() {
       var input = el('promptInput');
-      el('sendBtn').disabled = sendingInput || !input.value.trim();
+      syncClipboard();
+      el('sendBtn').disabled = sendingInput || clipboardBusy || !input.value.trim();
       input.style.height = 'auto';
       input.style.height = Math.min(144, input.scrollHeight) + 'px';
     }
@@ -2013,7 +2100,7 @@ function getIphoneWebAppHtml(build = '') {
 
     async function submitInput() {
       var input = el('promptInput');
-      if (sendingInput || !input.value.trim()) return;
+      if (sendingInput || clipboardBusy || !input.value.trim()) return;
       var toPc = inputTarget === 'pc';
       var original = input.value;
       sendingInput = true;

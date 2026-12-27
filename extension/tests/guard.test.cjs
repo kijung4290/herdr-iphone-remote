@@ -51,6 +51,58 @@ test('rebinding requests are blocked, and typed text stays out of the clipboard 
   assert.equal((await act({ action: 'typePcWindow', text: 'x' })).ok, false);
 });
 
+test('새 복사본이 생겼을 때만 선택한 글을 읽고, 응답이 끊겨도 복사 키를 반복하지 않는다', async t => {
+  let reads = 0, copies = 0;
+  const versions = ['SEQ:4', 'SEQ:4', 'SEQ:4', 'SEQ:5', 'SEQ:5', 'SEQ:5', 'SEQ:6', 'SEQ:7', 'SEQ:7', null];
+  const app = await loadExtension(async req => {
+    if (req.cmd === 'clipversion') return versions.shift();
+    assert.equal(req.key, '^c');
+    return ++copies < 4 ? 'CTRL:C' : null;
+  });
+  t.after(() => app.close());
+  app.vscode.env = { clipboard: { async readText() { reads++; return '같은 글'; } } };
+  const act = (action = 'pcCopy') => fetch(app.url + '/api/action', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action })
+  }).then(r => r.json());
+  assert.equal((await act()).result.text, '');
+  assert.equal(reads, 0);
+  assert.equal((await act()).result.text, '같은 글');
+  assert.equal((await act()).ok, false, '읽는 중 복사본이 바뀜');
+  assert.equal((await act()).ok, false, '복사 키 응답 누락');
+  assert.equal((await act()).ok, false, '버전 확인 실패');
+  assert.equal(reads, 2);
+  assert.equal((await act('getClipboard')).result.text, '같은 글');
+  assert.equal(copies, 4);
+  assert.deepEqual(versions, []);
+});
+
+test('붙여넣을 글이 없으면 PC 복사본을 임의로 쓰지 않고 직접 입력에서는 제어 문자를 거른다', async t => {
+  const keys = [], writes = [];
+  let reply = 'CTRL:V';
+  const app = await loadExtension(async req => { keys.push(req.key); return reply; });
+  t.after(() => app.close());
+  app.vscode.env = { clipboard: { async writeText(text) { writes.push(text); } } };
+  const paste = data => fetch(app.url + '/api/action', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'pcPaste', ...data })
+  }).then(r => r.json());
+  for (const data of [{}, { text: '' }, { text: '초안', source: 'pc' }, { source: 'pc', typeMode: true },
+    ...['', '실행\n', '첫째\r둘째', '셀\t이동', 'a\x1b'].map(text => ({ typeMode: true, text }))]) {
+    assert.equal((await paste(data)).ok, false);
+  }
+  assert.deepEqual(keys, []);
+  assert.equal((await paste({ source: 'pc' })).ok, true);
+  assert.deepEqual(writes, []);
+  assert.equal((await paste({ text: '  초안\n두 줄 😀' })).ok, true);
+  assert.deepEqual(writes, ['  초안\n두 줄 😀']);
+  reply = 'KEY:^v';
+  assert.equal((await paste({ source: 'pc' })).ok, true);
+  reply = null;
+  assert.equal((await paste({ text: '미확인' })).ok, false);
+  app.vscode.env.clipboard.writeText = async () => { throw new Error('사용 중'); };
+  assert.equal((await paste({ text: '쓰기 실패' })).ok, false);
+  assert.deepEqual(keys, ['^v', '^v', '^v', '^v']);
+});
+
 test('unlocking retries the admin helper once before saying it is missing', async t => {
   const answers = ['UNLOCKED:blocked', 'UNLOCKED:blocked', 'UNLOCKED:closed'], calls = [];
   const app = await loadExtension(async req => { calls.push(req.cmd); return req.cmd === 'inputcheck' ? check : answers.shift(); });

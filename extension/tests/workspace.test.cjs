@@ -110,6 +110,7 @@ test('HTTP routes target a session, reject stale IDs and cross-site writes, and 
 test('PC drags preserve edge coordinates and only selection reads the clipboard', async t => {
   const commands = [];
   const app = await loadExtension(async command => {
+    if (command.cmd === 'clipversion') return commands.some(c => c.cmd === 'drag') ? 'SEQ:2' : 'SEQ:1';
     commands.push(command);
     return command.mode === 'mon2' ? 'BLOCKED:test-window' : 'DRAGGED:1,1->0,0';
   });
