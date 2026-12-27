@@ -32,7 +32,7 @@ powershell -ExecutionPolicy Bypass -Command "& .\install.ps1 -RemoteHost herdr -
 
 ## 돌아가는 방법
 - `herdr-server.js`가 원래 서버(`extension.js`)를 그대로 불러옵니다. 서버가 `vscode`에게 하던 부탁은 `herdr-host.js`가 받아 Herdr와 Windows에 전합니다. 그래서 두 방식의 화면과 기능이 갈라지지 않습니다.
-- `herdr-link.js`는 `hc connect`를 하나 띄워 터미널 목록과 상태 변화를 받습니다. 연결이 끊기면 다시 잇습니다.
+- `herdr-link.js`는 `hc connect`를 하나 띄워 터미널 목록과 상태 변화를 받습니다. 연결이 끊기거나 응답이 멈추면 목록을 다시 받습니다. 전송 여부가 불분명한 입력은 자동 재전송하지 않습니다.
 - 터미널 화면은 휴대폰에서 보고 있는 것만 받습니다. 90초 동안 보지 않으면 그만 받습니다.
 - `server.cmd`가 서버를 지켜보다가 멈추면 3초 뒤 다시 켭니다. 서버는 이름 있는 파이프로 하나만 뜹니다.
 - 5분 동안 쓰지 않으면 화면·입력용 PowerShell을 내려 메모리를 돌려줍니다.
@@ -40,6 +40,8 @@ powershell -ExecutionPolicy Bypass -Command "& .\install.ps1 -RemoteHost herdr -
 폴더 이름(`%LOCALAPPDATA%\vscode-remote`, `C:\Program Files\VSCodeRemote`)은 두 방식이 함께 씁니다. 저장한 기록과 알림 설정이 들어 있으니 바꾸거나 지우지 마세요.
 
 ## 점검
+[접속 허용 범위와 자동 시작 오류 코드](동작_원리.md#접속이-안-될-때)를 먼저 확인하세요.
+
 ```powershell
 (Invoke-RestMethod http://127.0.0.1:7788/api/state).platform      # herdr
 Get-Content "$env:LOCALAPPDATA\vscode-remote\auto-start.log" -Tail 20 -Encoding UTF8

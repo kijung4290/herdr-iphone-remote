@@ -6,6 +6,8 @@
   const liveLabels = { busy: '작업 중', working: '작업 중', idle: '입력 대기', done: '완료', blocked: '답변 필요' };
   let state = { agents: [], sessions: [], terminals: [] };
   let selected = '';
+  let selection = 0;
+  let hasSeenTarget = false;
   try { selected = localStorage.getItem('remote_workspace_target') || ''; } catch (_) {}
   let showClosed = false;
   let signature = '';
@@ -24,29 +26,38 @@
     return b;
   }
   function remember(id) {
+    selection++;
     selected = id;
     try { localStorage.setItem('remote_workspace_target', id); } catch (_) {}
     signature = '';
     render();
   }
   async function request(action, fields) {
-    const res = await fetch('/api/workspace', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(Object.assign({ action }, fields || {}))
-    });
-    const data = await res.json();
-    if (!res.ok || !data.ok) throw new Error(data.error || '작업을 처리하지 못했습니다.');
-    return data.result;
+    try {
+      return await fetchT('/api/workspace', 60000, async res => {
+        const data = await res.json();
+        if (!res.ok || !data.ok) throw new Error(data.error || '작업을 처리하지 못했습니다.');
+        return data.result;
+      }, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(Object.assign({ action }, fields || {}))
+      });
+    } catch (e) {
+      if (e.name === 'AbortError' || e.name === 'TypeError') throw new Error('응답을 받지 못했습니다. 작업 목록을 확인한 뒤 다시 시도하세요.');
+      throw e;
+    }
   }
   function report(err) { showToast(err.message || 'PC에 연결하지 못했습니다.'); }
   async function select(id) {
+    const choice = ++selection;
     pendingTask = null; // 직접 고르면 알림으로 온 것은 잊는다
     try {
       await request('selectSession', { id });
+      if (selection !== choice) return;
       remember(id);
       showSelectedTerminal();
       await loadState();
-    } catch (e) { report(e); }
+    } catch (e) { if (selection === choice) report(e); }
   }
   function target() { return state.terminals.find(t => t.id === selected); }
 
@@ -111,7 +122,7 @@
       if (!submit || $('wsSave').disabled) return;
       $('wsSave').disabled = true; $('wsCancel').disabled = true; $('wsDismiss').disabled = true;
       $('wsFormError').textContent = '';
-      try { await submit(); closeDialog(); await loadState(); }
+      try { await submit(); await loadState(); closeDialog(); }
       catch (err) { $('wsFormError').textContent = err.message || 'PC에 연결하지 못했습니다. 입력 내용은 유지했습니다.'; }
       finally { $('wsSave').disabled = false; $('wsCancel').disabled = false; $('wsDismiss').disabled = false; }
     };
@@ -357,7 +368,9 @@
     acceptState(data) {
       state = Object.assign({ agents: [], sessions: [], terminals: [], workspaceAvailable: false }, data);
       const stale = selected && !state.terminals.some(t => t.id === selected) && !state.sessions.some(s => s.id === selected);
-      if ((!selected || stale) && state.terminals.length) remember((state.terminals.find(t => t.active) || state.terminals[0]).id);
+      // 접속 중 선택한 터미널이 사라져도 작성 중인 글의 목적지를 다른 작업으로 바꾸지 않는다.
+      if ((!selected || (stale && !hasSeenTarget && !selection)) && state.terminals.length) remember((state.terminals.find(t => t.active) || state.terminals[0]).id);
+      if (target()) hasSeenTarget = true;
       render();
       if (pendingTask) { const p = pendingTask; pendingTask = null; this.openTask(p.id, p.until); }
     },

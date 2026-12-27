@@ -110,7 +110,13 @@ async function handle(req, res) {
   res.setHeader('Cache-Control', 'no-store');
   setSecurityHeaders(res);
   if (!isAllowedRequest(req.headers)) {
-    res.writeHead(403); res.end(JSON.stringify({ ok: false, error: '다른 사이트에서 보낸 요청입니다.' })); return;
+    res.writeHead(403); res.end(JSON.stringify({ ok: false, error: '접속 주소와 PC·아이폰의 Tailscale 계정이 같은지 확인하세요.' })); return;
+  }
+
+  if (req.method === 'HEAD' && req.url === '/api/health') {
+    res.writeHead(204, { 'X-Herdr-Remote': '1' });
+    res.end();
+    return;
   }
 
   if (req.method === 'OPTIONS') {

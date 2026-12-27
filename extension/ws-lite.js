@@ -18,6 +18,7 @@ class WebSocketLite extends EventEmitter {
     socket.setNoDelay(true);
     socket.setTimeout(0);
     socket.on('data', chunk => this.receive(chunk));
+    socket.on('end', () => this.finish());
     socket.on('error', () => this.finish());
     socket.on('close', () => this.finish());
     // 네트워크가 조용히 끊긴 연결을 찾아낸다
@@ -41,7 +42,7 @@ class WebSocketLite extends EventEmitter {
       if (size === 126) { if (b.length < 4) return; size = b.readUInt16BE(2); at = 4; }
       else if (size === 127) { this.close(1009); return; }
       if (op >= 8 && (size > 125 || !fin)) { this.close(1002); return; }
-      if (size + this.partsSize > MAX_MESSAGE) { this.close(1009); return; }
+      if (op < 8 && (size + this.partsSize > MAX_MESSAGE || this.parts.length >= 1024)) { this.close(1009); return; }
       if (b.length < at + 4 + size) return;
       const mask = b.subarray(at, at + 4);
       const data = Buffer.from(b.subarray(at + 4, at + 4 + size));
@@ -97,7 +98,7 @@ class WebSocketLite extends EventEmitter {
 
 function accept(req, socket, head) {
   const key = req.headers['sec-websocket-key'];
-  if (String(req.headers.upgrade).toLowerCase() !== 'websocket' || req.headers['sec-websocket-version'] !== '13' || !/^[A-Za-z0-9+/]{22}==$/.test(key || '')) {
+  if (req.method !== 'GET' || String(req.headers.upgrade).toLowerCase() !== 'websocket' || req.headers['sec-websocket-version'] !== '13' || !/^[A-Za-z0-9+/]{22}==$/.test(key || '')) {
     socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n');
     return null;
   }

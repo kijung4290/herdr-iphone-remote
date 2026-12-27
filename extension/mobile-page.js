@@ -1148,16 +1148,20 @@ function getIphoneWebAppHtml(build = '') {
       }
       var data = null;
       try {
-        var res = await fetch('/api/action', {
+        // 전송 결과를 못 받았을 때 자동으로 다시 보내면 같은 명령이 두 번 실행될 수 있다.
+        var limit = 45000 + (payload.action === 'typePcWindow' || payload.typeMode ? (payload.text || '').length * 150 : 0);
+        data = await fetchT('/api/action', limit, async function (res) {
+          var body = await res.json();
+          if (!res.ok || !body || !body.ok) { showToast(body && body.error || '보내지 못했어요'); return null; }
+          return body;
+        }, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload)
         });
-        data = await res.json().catch(function () { return null; });
-        if (!res.ok || !data || !data.ok) { showToast(data && data.error || '보내지 못했어요'); return null; }
-        if (toastMsg) showToast(toastMsg);
+        if (data && toastMsg) showToast(toastMsg);
       } catch (e) {
-        showToast('보내지 못했어요');
+        showToast('응답을 받지 못했어요. PC 화면을 확인한 뒤 다시 시도하세요.');
       }
       setTimeout(function () { loadState(); refreshScreen(); }, 150);
       return data;
@@ -1748,9 +1752,10 @@ function getIphoneWebAppHtml(build = '') {
     function launch(name, cmd) { postAction({ action: 'launchAgent', name: name, cmd: cmd }, name.replace(/^[^ ]+ /, '') + ' 실행'); }
     function toggleMaxTerminal() { postAction({ action: 'toggleMaxTerminal' }); }
 
+    var sendingInput = false;
     function syncSend() {
       var input = el('promptInput');
-      el('sendBtn').disabled = !input.value.trim();
+      el('sendBtn').disabled = sendingInput || !input.value.trim();
       input.style.height = 'auto';
       input.style.height = Math.min(144, input.scrollHeight) + 'px';
     }
@@ -1763,27 +1768,17 @@ function getIphoneWebAppHtml(build = '') {
       }
     }
 
-    function submitInput() {
-      if (inputTarget === 'pc') typeToPcWindow();
-      else sendPrompt();
-    }
-
-    async function sendPrompt() {
+    async function submitInput() {
       var input = el('promptInput');
-      if (!input.value.trim()) return;
+      if (sendingInput || !input.value.trim()) return;
+      var toPc = inputTarget === 'pc';
       var original = input.value;
-      var result = await postAction({ action: 'sendPrompt', text: original }, '선택한 터미널로 보냄');
-      if (result && result.ok && input.value === original) input.value = '';
+      sendingInput = true;
       syncSend();
-    }
-
-    async function typeToPcWindow() {
-      var input = el('promptInput');
-      if (!input.value.trim()) return;
-      var original = input.value;
-      var result = await postAction({ action: 'typePcWindow', text: original }, 'PC 창에 입력함');
-      if (result && result.ok && input.value === original) input.value = '';
-      syncSend();
+      try {
+        var result = await postAction({ action: toPc ? 'typePcWindow' : 'sendPrompt', text: original }, toPc ? 'PC 창에 입력함' : '선택한 터미널로 보냄');
+        if (result && result.ok && input.value === original) input.value = '';
+      } finally { sendingInput = false; syncSend(); }
     }
 
     function sendKey(key, toastMsg) { postAction({ action: 'key', key: key }, toastMsg); }
@@ -1802,9 +1797,13 @@ function getIphoneWebAppHtml(build = '') {
       if (liveOn) refreshScreen();
     }
 
+    var stateRequest = 0, stateApplied = 0;
     async function loadState() {
+      var request = ++stateRequest;
       try {
         var data = await fetchT('/api/state', 10000, function (res) { if (!res.ok) throw new Error('state'); return res.json(); });
+        if (request < stateApplied) return;
+        stateApplied = request;
         if (window.AgentWorkspaceUI) AgentWorkspaceUI.acceptState(data);
         if (window.ClipUI) ClipUI.changed(data.clips);
         if (window.setOutboxCount) setOutboxCount(data.outbox);
@@ -1826,6 +1825,7 @@ function getIphoneWebAppHtml(build = '') {
           list.appendChild(btn);
         });
       } catch (e) {
+        if (request < stateApplied) return;
         online = false;
       }
       renderStatus();
@@ -2129,7 +2129,7 @@ function getIphoneWebAppHtml(build = '') {
       try {
         var data = await fetchT('/api/terminal-text?id=' + encodeURIComponent(id) + '&since=' + textState.version, 10000, function (res) { return res.json().catch(function () { return null; }); });
         online = true;
-        if (captureMode === 'text' && id === textState.id) {
+        if (captureMode === 'text' && id === textState.id && id === ui.selectedTerminalId) {
           if (!data) {
             if (textState.auto) showMonitorForTerminal();
             else renderTextEmpty('VS Code 연결을 기다리고 있어요. 그동안 모니터 화면으로 볼 수 있어요.', 'screen');

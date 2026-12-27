@@ -7,6 +7,7 @@
 # 로컬 127.0.0.1:7788 서버를 tailnet 내부 기기에만 HTTPS로 공유한다.
 # 주의: tailscale funnel은 인터넷 전체 공개이므로 절대 사용하지 않는다.
 $ErrorActionPreference = "Continue"
+. (Join-Path $PSScriptRoot 'tailscale-serve.ps1')
 $RemoteDir = "$env:LOCALAPPDATA\vscode-remote"
 $CodeExe = "$env:LOCALAPPDATA\Programs\Microsoft VS Code\Code.exe"
 $StandaloneJs = "$RemoteDir\standalone-server.js"
@@ -69,16 +70,6 @@ try {
     }
     Sync-RegistryPath
 
-    # 숨은 콘솔의 코드 페이지 때문에 한글 계정 이름이 깨져 JSON 전체 파싱이 실패할 수 있어 정규식으로 필요한 2개 필드만 읽는다.
-    function Get-TsStatus {
-        if (-not (Test-Path -LiteralPath $TailscaleExe)) { return $null }
-        $raw = & $TailscaleExe status --json 2>$null | Out-String
-        if (-not $raw) { return $null }
-        $state = if ($raw -match '"BackendState":\s*"([^"]+)"') { $Matches[1] } else { "" }
-        $dns = if ($raw -match '"DNSName":\s*"([^"]+)"') { $Matches[1] } else { "" }
-        return [pscustomobject]@{ BackendState = $state; Self = [pscustomobject]@{ DNSName = $dns } }
-    }
-
     function Test-PortListening {
         return [bool](Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue)
     }
@@ -127,8 +118,9 @@ try {
     # 1. Tailscale이 로그인·연결(Running)될 때까지 대기 (-TailscaleOnly는 최대 15초, 부팅 시 최대 60초)
     $ts = $null
     $tsWaitMax = if ($TailscaleOnly) { 15 } else { 60 }
-    for ($n = 0; $n -lt $tsWaitMax; $n++) {
-        $ts = Get-TsStatus
+    $waitUntil = (Get-Date).AddSeconds($tsWaitMax)
+    while ((Get-Date) -lt $waitUntil) {
+        $ts = Get-RemoteTailscaleJson 'status --json'
         if ($ts -and $ts.BackendState -eq "Running") { break }
         Start-Sleep -Seconds 1
     }
@@ -174,30 +166,11 @@ try {
         }
     }
 
-    # 4. tailnet 내부에만 HTTPS(443 -> http://127.0.0.1:7788) 공유 (이미 설정돼 있으면 불필요한 재적용 생략)
-    if ($ts -and $ts.BackendState -eq "Running") {
-        $serveStatus = & $TailscaleExe serve status 2>&1 | Out-String
-        if ($serveStatus -match "127\.0\.0\.1:$Port|localhost:$Port") {
-            Write-Log "tailscale serve already configured for port $Port"
-            $serveStatus | Out-File "$RemoteDir\tailscale-serve.log" -Encoding utf8
-        } else {
-            Write-Log "applying tailscale serve --bg $Port"
-            $job = Start-Job -ScriptBlock { param($exe, $p) & $exe serve --bg $p 2>&1 | Out-String } -ArgumentList $TailscaleExe, $Port
-            if (-not (Wait-Job $job -Timeout 20)) {
-                Stop-Job $job
-                Write-Log "tailscale serve timed out after 20s"
-            }
-            Receive-Job $job | Out-File "$RemoteDir\tailscale-serve.log" -Encoding utf8
-            Remove-Job $job -Force
-        }
-
-        $dns = "$($ts.Self.DNSName)".TrimEnd('.')
-        if ($dns) {
-            $state = @{ padUrl = "https://$dns"; updatedAt = (Get-Date).ToString("o") } | ConvertTo-Json
-            [IO.File]::WriteAllText($StateFile, $state, (New-Object System.Text.UTF8Encoding $false))
-            Write-Log "state updated: https://$dns"
-        }
-    }
+    # 4. 이 PC의 계정과 443번 전용 경로를 모두 확인한 뒤에만 주소를 알린다.
+    $state = Sync-RemoteServe $ts $Port
+    Save-RemoteServeState $StateFile $state
+    if ($state.error) { Write-Log "tailscale serve unavailable: $($state.error)" }
+    else { Write-Log "tailscale serve verified: HTTPS 443 -> $Port" }
     Write-Log "done"
 } catch {
     Write-Log "error: $($_.Exception.Message)"

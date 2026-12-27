@@ -1,20 +1,40 @@
 'use strict';
 
-// 원격 서버(7788)로 온 요청이 내 PC·내 Tailscale 주소로 연 페이지에서 온 것인지 확인한다.
-// Origin과 Host가 같은지만 보면, 공격자 도메인을 127.0.0.1로 돌리는 수법(DNS 리바인딩)에서 둘 다 공격자 주소라 통과한다.
-// 그래서 Host 자체가 아는 주소인지 먼저 본다. ts.net 이름은 Tailscale만 정할 수 있어 127.0.0.1로 돌릴 수 없다.
-const LOOPBACK = /^(127\.0\.0\.1|localhost)(:\d+)?$/i;
-const TAILNET = /^[a-z0-9-]+\.[a-z0-9-]+\.ts\.net(:443)?$/i;
+const fs = require('fs');
+const path = require('path');
+const { createHash } = require('crypto');
 
-function isAllowedRequest(headers) {
-  const host = String(headers.host || '');
-  if (!LOOPBACK.test(host) && !TAILNET.test(host)) return false;
-  // Funnel(인터넷 전체 공개)로 들어온 요청에는 Tailscale이 이 헤더를 붙인다. 실수로 Funnel을 켜도 원격 제어는 열리지 않게 한다.
-  if (headers['tailscale-funnel-request']) return false;
-  // 같은 PC의 다른 포트(예: 8443)에서 연 페이지는 same-site로 온다. 내 페이지(same-origin)와 직접 연 주소(none)만 받는다.
-  if (headers['sec-fetch-site'] === 'cross-site' || headers['sec-fetch-site'] === 'same-site') return false;
-  const origin = headers.origin;
-  return !origin || origin === `http://${host}` || origin === `https://${host}`;
+// HTTP와 직접 조작(WebSocket), VS Code 폴백이 같은 검사를 쓴다.
+const LOOPBACK = /^(127\.0\.0\.1|localhost)(:\d+)?$/i;
+const TAILNET = /^https:\/\/[a-z0-9-]+\.[a-z0-9-]+\.ts\.net$/;
+const STATE_FILE = path.join(process.env.LOCALAPPDATA || '', 'vscode-remote', 'state.json');
+
+function readServeState() {
+  try {
+    const state = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8').replace(/^\uFEFF/, ''));
+    if (TAILNET.test(state.padUrl) && /^[\da-f]{64}$/.test(state.loginSha256)) return state;
+  } catch (_) {}
+  return null;
+}
+
+function isAllowedRequest(headers, state) {
+  if ('tailscale-funnel-request' in headers) return false;
+  const site = headers['sec-fetch-site'];
+  if (site !== undefined && site !== 'same-origin' && site !== 'none') return false;
+  const host = String(headers.host || '').toLowerCase();
+  const { origin } = headers;
+  if (LOOPBACK.test(host)) {
+    // PC에서 직접 온 요청과 Serve가 전달한 요청을 구별한다.
+    if (['forwarded', 'x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto', 'tailscale-user-login'].some(k => k in headers)) return false;
+    return origin === undefined || origin === 'http://' + host;
+  }
+  const url = 'https://' + host.replace(/:443$/, '');
+  if (!TAILNET.test(url) || (origin !== undefined && origin !== url)) return false;
+  // Serve가 확인한 사용자가 이 PC와 같은 계정이어야 한다. 공유받은 사용자와 태그 기기는 제외한다.
+  const login = headers['tailscale-user-login'];
+  if (typeof login !== 'string' || !/^[!-~]+$/.test(login)) return false;
+  if (state === undefined) state = readServeState();
+  return state?.padUrl === url && createHash('sha256').update(login.toLowerCase()).digest('hex') === state.loginSha256;
 }
 
 // 다른 페이지가 이 화면을 액자처럼 끼워 넣고 누르게 하는 것(클릭재킹)과 파일 형식 추측을 막는다
@@ -27,4 +47,4 @@ function setSecurityHeaders(res) {
 
 const isLoopbackHost = headers => LOOPBACK.test(String(headers.host || ''));
 
-module.exports = { isAllowedRequest, isLoopbackHost, setSecurityHeaders };
+module.exports = { isAllowedRequest, isLoopbackHost, readServeState, setSecurityHeaders };

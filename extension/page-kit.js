@@ -5,10 +5,10 @@
   const $ = id => document.getElementById(id);
 
   // 통신이 바뀌는 순간(와이파이 ↔ LTE, 화면 잠금)에 요청이 매달리면 화면 갱신이 멈춘다. 정한 시간 안에 못 받으면 끊고 다음에 다시 한다.
-  window.fetchT = async (url, ms, read) => {
+  window.fetchT = async (url, ms, read, options = {}) => {
     const control = new AbortController();
     const timer = setTimeout(() => control.abort(), ms);
-    try { return await read(await fetch(url, { signal: control.signal })); } finally { clearTimeout(timer); }
+    try { return await read(await fetch(url, { ...options, signal: control.signal })); } finally { clearTimeout(timer); }
   };
 
   // 휴대폰 클립보드에 넣는다. 사파리는 누른 순간에 쓰기를 시작해야 허락하므로, 글을 받아 오는 중이면 나중에 채워 넣는다.

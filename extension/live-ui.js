@@ -20,6 +20,7 @@
   const stage = $('liveStage'), canvas = $('liveCanvas'), ctx = canvas.getContext('2d', { alpha: false }), dot = $('liveDotCursor'), keysBox = $('liveKeys');
 
   let ws = null, opened = false, retry = 0, retryTimer = null, beat = null, painting = Promise.resolve();
+  let handedOff = false;
   let pad = false;
   try { pad = localStorage.getItem('live_pad') === '1'; } catch (_) {}
   let screen = 0, screens = 1;
@@ -44,34 +45,47 @@
   // ---------- 연결 ----------
   function connect() {
     clearTimeout(retryTimer);
-    if (!opened || ws) return;
+    if (!opened || ws || handedOff || document.hidden) return;
     notice('PC 화면에 연결하는 중…');
     const socket = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/api/live');
     ws = socket;
     socket.binaryType = 'arraybuffer';
+    let lastReply = Date.now();
+    // 와이파이와 셀룰러 사이에서 닫힘 알림이 오지 않는 연결도 정리한다.
+    beat = setInterval(() => {
+      if (ws !== socket) return;
+      if (Date.now() - lastReply > 12000) {
+        lost();
+        socket.close();
+        return;
+      }
+      send(['h']);
+    }, 1000);
     socket.onopen = () => {
+      if (ws !== socket) return;
+      lastReply = Date.now();
       send(['s', screen]);
-      clearInterval(beat);
-      beat = setInterval(() => send(['h']), 1000); // 이것이 3초 끊기면 PC가 눌린 키를 모두 뗀다
     };
     socket.onmessage = e => {
       if (ws !== socket) return;
+      lastReply = Date.now();
       const bytes = new Uint8Array(e.data);
       if (bytes[0] === 2) status(JSON.parse(new TextDecoder().decode(bytes.subarray(1))));
-      else if (bytes[0] === 1) painting = painting.then(() => paint(e.data)).catch(() => {}).then(() => { if (ws === socket) send(['a']); });
+      else if (bytes[0] === 1) painting = painting.then(() => paint(e.data, socket)).catch(() => {}).then(() => { if (ws === socket) send(['a']); });
     };
-    socket.onclose = e => {
+    socket.onclose = e => lost(e.code);
+    function lost(code) {
       if (ws !== socket) return;
       ws = null;
       clearInterval(beat);
       forget();
       if (!opened) return;
-      if (e.code === 4001) { notice('다른 기기에서 직접 조작을 시작해 연결을 넘겼습니다. 다시 하려면 나갔다가 들어오세요.'); return; }
+      if (code === 4001) { handedOff = true; notice('다른 기기에서 직접 조작을 시작해 연결을 넘겼습니다. 다시 하려면 나갔다가 들어오세요.'); return; }
       retry++;
       if (retry > 6) { notice('연결하지 못했습니다. PC와 Tailscale 상태를 확인하고 다시 들어와 주세요.'); return; }
       notice('연결이 끊겨 다시 잇는 중…');
       retryTimer = setTimeout(connect, Math.min(5000, 400 * retry * retry));
-    };
+    }
   }
   function disconnect() {
     clearTimeout(retryTimer);
@@ -134,7 +148,7 @@
     } catch (_) { notice('PC에 연결하지 못했습니다.', 4000); }
   }
 
-  async function paint(data) {
+  async function paint(data, socket) {
     const v = new DataView(data);
     const w = v.getUint16(1, true), h = v.getUint16(3, true);
     const count = v.getUint8(9);
@@ -146,6 +160,7 @@
       at += 12 + size;
     }
     const images = await Promise.all(parts);
+    if (ws !== socket) { images.forEach(p => p.image.close()); return; }
     if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; startView = true; }
     images.forEach(p => { ctx.drawImage(p.image, p.x, p.y); p.image.close(); });
     seen = { x: v.getInt16(5, true), y: v.getInt16(7, true) };
@@ -640,6 +655,7 @@
   function open() {
     if (opened) return;
     opened = true;
+    handedOff = false;
     keepAwake('live', true);
     window.liveControlOpen = true; // 기존 사진 방식 새로고침을 쉬게 한다
     screen = window.captureMode === 'mon2' ? 1 : 0;

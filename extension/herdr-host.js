@@ -126,7 +126,7 @@ class HerdrHost {
 
   // ---- 터미널 목록 ----
   // 다른 컴퓨터(machine/t7)의 터미널은 다루지 않는다
-  static shown(r) { return r && r.state === 'live' && !String(r.address).includes('/'); }
+  static shown(r) { return r && r.state === 'live' && typeof r.address === 'string' && r.address.length > 0 && !r.address.includes('/'); }
 
   snapshot(list) {
     this.error = '';
@@ -172,11 +172,12 @@ class HerdrHost {
   }
 
   async call(method, params, timeout, sending) {
+    if (this.error) throw new Error(this.error);
     try { return await this.link.call(method, params, { timeout }); }
     catch (e) {
       if (e.kind === 'not_found' || e.kind === 'finished') throw new Error('터미널이 닫혔습니다. 목록에서 다시 선택하세요.');
       if (e.kind === 'blocked') throw new Error('에이전트가 답변(승인 등)을 기다리고 있습니다. 화면을 보고 빠른 키로 먼저 답해 주세요.');
-      if (e.kind === 'timeout' && sending) throw new Error('Herdr가 아직 응답하지 않습니다. 이미 들어갔을 수 있으니 화면을 확인한 뒤 다시 보내세요.');
+      if (sending && (e.kind === 'timeout' || e.kind === 'down')) throw new Error('Herdr에서 전송 결과를 받지 못했습니다. 이미 들어갔을 수 있으니 화면을 확인한 뒤 다시 보내세요.');
       throw e.kind === 'down' ? e : new Error(`Herdr: ${e.message}`);
     }
   }
@@ -245,20 +246,33 @@ class HerdrHost {
   // ---- 채팅 보기 ----
   // 보고 있는 터미널의 화면만 받는다. 처음에는 지난 내용까지 온 다음에 답한다.
   async watch(term) {
+    if (this.error) throw new Error(this.error);
     if (!term?.record) return;
     const old = this.streams.get(term);
     if (old) { old.at = Date.now(); return old.first; }
     const stream = { at: Date.now(), stop: null, first: null };
     this.streams.set(term, stream);
-    stream.first = new Promise(resolve => {
-      const finish = setTimeout(resolve, 1500);
-      let settle = null;
-      const arrived = () => { clearTimeout(settle); settle = setTimeout(() => { clearTimeout(finish); resolve(); }, 60); };
+    stream.first = new Promise((resolve, reject) => {
+      const current = () => this.streams.get(term) === stream;
+      let settle;
+      const finish = error => {
+        clearTimeout(limit);
+        clearTimeout(settle);
+        stream.finish = null;
+        if (error) reject(error); else resolve();
+      };
+      const limit = setTimeout(finish, 1500);
+      stream.finish = finish;
+      const arrived = () => { if (stream.finish) { clearTimeout(settle); settle = setTimeout(finish, 60); } };
       this.link.observe(term.herdrId, { cols: term.record.cols, rows: term.record.rows, history: HISTORY_LINES }, {
-        onData: data => { if (this.streams.get(term) !== stream) return; this.events.emit('data', { terminal: term, data }); arrived(); },
-        onResize: (cols, rows) => { term.record.cols = cols; term.record.rows = rows; this.events.emit('size', { terminal: term, dimensions: { columns: cols, rows } }); },
-        onClose: () => this.unwatch(term)
-      }).then(stop => { if (this.streams.get(term) === stream) stream.stop = stop; else stop(); }, e => { this.log(`herdr observe: ${e.message}`); this.unwatch(term); resolve(); });
+        onData: data => { if (!current()) return; this.events.emit('data', { terminal: term, data }); arrived(); },
+        onResize: (cols, rows) => { if (!current()) return; term.record.cols = cols; term.record.rows = rows; this.events.emit('size', { terminal: term, dimensions: { columns: cols, rows } }); },
+        onClose: () => { if (current()) this.unwatch(term); }
+      }).then(stop => { if (current()) stream.stop = stop; else stop(); }, e => {
+        if (!current()) return;
+        this.log(`herdr observe: ${e.message}`);
+        this.unwatch(term);
+      });
     });
     return stream.first;
   }
@@ -267,6 +281,7 @@ class HerdrHost {
     const stream = this.streams.get(term);
     if (!stream) return;
     this.streams.delete(term);
+    stream.finish?.(new Error('Herdr 화면 연결이 끊겨 다시 연결하고 있습니다.'));
     stream.stop?.();
     this.events.emit('reset', term); // 다음에 다시 받을 때 처음부터 그리도록 복원해 둔 화면을 버린다
   }

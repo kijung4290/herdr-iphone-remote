@@ -66,9 +66,13 @@ function Install-App([string]$Target) {
         Write-Host "기존 파일 백업: $backup"
     }
     New-Item -ItemType Directory -Force -Path $Target | Out-Null
-    # extension.js 를 맨 나중에 옮긴다. 돌고 있는 서버는 이 파일이 바뀌면 스스로 다시 시작한다.
-    Get-ChildItem (Join-Path $Here 'extension') -Exclude 'extension.js' | Copy-Item -Destination $Target -Recurse -Force
-    Copy-Item (Join-Path $Here 'extension\extension.js') $Target -Force
+    # 설치본에 시험 자료나 개발용 node_modules를 섞지 않는다.
+    Get-ChildItem -LiteralPath (Join-Path $Here 'extension') -File |
+        Where-Object { $_.Name -ne 'extension.js' } | Copy-Item -Destination $Target -Force
+}
+function Complete-RemoteApp([string]$Target) {
+    # 의존 모듈과 자동 시작 스크립트까지 모두 바뀐 다음에 실행 중인 서버를 다시 시작한다.
+    Copy-Item -LiteralPath (Join-Path $Here 'extension\extension.js') -Destination $Target -Force
     (Get-Item -LiteralPath (Join-Path $Target 'extension.js')).LastWriteTime = Get-Date
 }
 Install-App $AppDir
@@ -119,6 +123,8 @@ if ($argvText.Contains("`"$ExtId`"")) {
 $CmdTarget = Join-Path $RemoteDir 'server.cmd'
 $SameCmd = (Test-Path -LiteralPath $CmdTarget) -and (Get-FileHash -LiteralPath $CmdTarget).Hash -eq (Get-FileHash -LiteralPath (Join-Path $Here 'remote\server.cmd')).Hash
 Get-ChildItem (Join-Path $Here 'remote') -File | Where-Object { -not ($SameCmd -and $_.Name -eq 'server.cmd') } | Copy-Item -Destination $RemoteDir -Force
+if ($Herdr -and $HasExtension) { Complete-RemoteApp $ExtDir }
+Complete-RemoteApp $AppDir
 Write-Host "[2/3] 원격 스크립트 복사: $RemoteDir" -ForegroundColor Green
 # 탐색기 우클릭 메뉴 '아이폰·노트북으로 옮기기' (내 계정에만 등록)
 & (Join-Path $RemoteDir 'explorer-menu.ps1') | Out-Null
@@ -147,7 +153,7 @@ if ($Herdr) {
     Write-Host ''
     Write-Host '=== 설치 완료. 다음 순서로 마무리하세요 ===' -ForegroundColor Cyan
     if ($Url) { Write-Host " 1) 접속 주소: $Url" -ForegroundColor Green }
-    else { Write-Host " 1) 접속 주소를 아직 받지 못했습니다. Tailscale 로그인을 확인하세요. 주소는 $StateFile 에 적힙니다." -ForegroundColor Yellow }
+    else { Write-Host " 1) 접속 주소를 아직 받지 못했습니다. Tailscale 로그인과 443번 설정을 확인하세요. 오류는 $RemoteDir\auto-start.log 에 적힙니다." -ForegroundColor Yellow }
     Write-Host ' 2) 아이폰에 Tailscale 앱을 같은 계정으로 로그인 → 사파리에서 주소 열기 → 홈 화면에 추가'
     Write-Host ' 3) 다음부터는 PC에 로그인하면 Herdr 와 원격이 함께 켜집니다.'
     if ($HasExtension) { Write-Host ' 4) VS Code 가 켜져 있으면 끕니다. 이제 원격에는 쓰이지 않습니다.' }

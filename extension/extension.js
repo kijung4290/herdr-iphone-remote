@@ -10,7 +10,7 @@ const { AgentWorkspace } = require('./agent-workspace');
 const { getIphoneWebAppHtml } = require('./mobile-page');
 const { TerminalMirror } = require('./terminal-mirror');
 const { HerdrTerminals } = require('./herdr-terminals');
-const { isAllowedRequest, isLoopbackHost, setSecurityHeaders } = require('./remote-guard');
+const { isAllowedRequest, isLoopbackHost, readServeState, setSecurityHeaders } = require('./remote-guard');
 const { createFileTransfer } = require('./file-transfer');
 const { Outbox, showToast } = require('./outbox');
 const { ReceiveDest } = require('./receive-dest');
@@ -91,8 +91,6 @@ async function herdrChats() {
 }
 
 // 원격 접속은 Tailscale(내 계정 기기 전용)로만 연다. 리모컨 서버는 이 PC 안(127.0.0.1)에서만 듣는다.
-const TAILSCALE_EXE = 'C:\\Program Files\\Tailscale\\tailscale.exe';
-const STATE_FILE = path.join(process.env.LOCALAPPDATA || '', 'vscode-remote', 'state.json');
 const REMOTE_PORT = Number(process.env.REMOTE_PORT) || 7788; // 환경 변수는 시험용
 const PC_CONTROL_PS1 = path.join(process.env.LOCALAPPDATA || '', 'vscode-remote', 'pc-control.ps1');
 const HANDOFF_FILE = path.join(path.dirname(PC_CONTROL_PS1), 'standalone-handoff');
@@ -177,10 +175,7 @@ function getEasyFixedPortalUrl() {
 }
 
 function readRemoteState() {
-  try {
-    const st = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8').replace(/^﻿/, ''));
-    if (st.padUrl) publicRemoteUrl = st.padUrl;
-  } catch (e) {}
+  publicRemoteUrl = readServeState()?.padUrl || null;
 }
 
 // 원격은 항상 켜 둔다(해제 기능 없음). 상태 표시줄은 주소만 보여 주고, 누르면 연결을 다시 적용한다.
@@ -714,10 +709,15 @@ function startMobileRemoteServer(port = REMOTE_PORT, onPrimaryReady) {
   async function handle(req, res) {
     res.setHeader('Cache-Control', 'no-store');
     setSecurityHeaders(res);
-    // Commands stay on this origin. Never accept requests from an unrelated web page.
     if (!isAllowedRequest(req.headers)) {
       res.writeHead(403, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ ok: false, error: '다른 사이트에서 보낸 요청은 허용하지 않습니다.' }));
+      res.end(JSON.stringify({ ok: false, error: '접속 주소와 PC·아이폰의 Tailscale 계정이 같은지 확인하세요.' }));
+      return;
+    }
+
+    if (req.method === 'HEAD' && req.url === '/api/health') {
+      res.writeHead(204, { 'X-Herdr-Remote': '1' });
+      res.end();
       return;
     }
 
@@ -1030,10 +1030,11 @@ function startMobileRemoteServer(port = REMOTE_PORT, onPrimaryReady) {
   server.listen(port, '127.0.0.1');
 }
 
-let bootUiTimer = null;
+let bootUiTimer = null, serveRetry = null;
 
 // VS Code 안에서는 새 VS Code 창을 띄우지 않도록 -TailscaleOnly 모드로만 동기화한다
 function runTailscaleSync(done) {
+  clearTimeout(serveRetry);
   const psScript = path.join(process.env.LOCALAPPDATA || '', 'vscode-remote', 'auto-start-remote.ps1');
   if (!fs.existsSync(psScript)) {
     if (typeof done === 'function') done();
@@ -1042,9 +1043,15 @@ function runTailscaleSync(done) {
   execFile(
     'powershell.exe',
     ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', psScript, '-TailscaleOnly'],
-    { windowsHide: true, timeout: 45000 },
-    () => {
+    { windowsHide: true, timeout: 80000 },
+    error => {
+      if (!remoteServer) return;
       readRemoteState();
+      // 로그인 직후 무선망이 늦게 붙거나 시작 스크립트와 겹치면 다음에 다시 확인한다.
+      if (error || !publicRemoteUrl) {
+        serveRetry = setTimeout(() => runTailscaleSync(), 60000);
+        serveRetry.unref?.();
+      }
       updateRemoteBar();
       if (activeProvider) activeProvider.refresh();
       if (typeof done === 'function') done();
@@ -1384,6 +1391,7 @@ class AiStudioViewProvider {
 }
 
 function deactivate() {
+  clearTimeout(serveRetry);
   if (bootUiTimer) { clearTimeout(bootUiTimer); bootUiTimer = null; }
   try { fs.unwatchFile(__filename); } catch (e) {}
   liveControl.close();

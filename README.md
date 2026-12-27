@@ -20,7 +20,7 @@
 - **자동 시작**: 로그인하면 Herdr와 원격이 알아서 켜지고, 서버가 멈추면 저절로 다시 켜짐
 
 ## 동작 방식
-창 없는 원격 서버가 PC 안(`127.0.0.1:7788`)에서 돌고, `tailscale serve`가 이 포트를 **내 Tailscale 계정 기기에만** HTTPS로 공개합니다. 공유기 포트포워딩이 필요 없습니다. 자세한 설명은 [docs/동작_원리.md](docs/동작_원리.md)에 있습니다.
+창 없는 원격 서버가 PC 안(`127.0.0.1:7788`)에서 돌고, Tailscale Serve가 HTTPS 443번으로 연결합니다. 서버는 PC와 같은 Tailscale 계정으로 로그인한 기기만 받습니다. 공유기 포트포워딩이 필요 없습니다. 자세한 설명은 [동작 원리](docs/동작_원리.md)에 있습니다.
 
 ```
 아이폰 ──(Tailscale 암호화 연결)──> https://<PC이름>.<tailnet>.ts.net
@@ -43,7 +43,7 @@
 1. PC와 아이폰에 Tailscale 설치 → **같은 계정**으로 로그인 (https://tailscale.com/download)
 2. 관리 콘솔(https://login.tailscale.com/admin)
    - **DNS** 탭 → **MagicDNS**, **HTTPS Certificates** 켜기 (serve가 https 인증서를 받으려면 필요)
-   - **Machines** → 이 PC → **Disable key expiry** (며칠 뒤 끊기는 것 방지)
+   - **Machines**에서 PC와 아이폰의 기기 키 만료일 확인. 만료됐다면 해당 기기에서 다시 로그인
 3. PC 트레이의 Tailscale 아이콘 → Preferences → **Run unattended** 켜기 (잠금 화면에서도 연결 유지)
 
 ## 2. 설치
@@ -104,10 +104,10 @@ notify = ["node", "C:/Users/<사용자>/AppData/Local/vscode-remote/notify-hook.
 | | `clip-history.js`, `clip-ui.js` | PC에서 복사한 글의 기록 |
 | | `voice-ui.js`, `speech.js`, `speech-worker.py` | 음성 입력: 녹음, 서버, PC의 Whisper |
 | | `page-kit.js`, `web-app.js`, `port-watch.js` | 화면 공통 도구, 웹앱·알림 설정, 창 이어받기 |
-| | `remote-guard.js` | 요청이 내 PC·Tailscale 주소에서 왔는지 검사 |
+| | `remote-guard.js` | HTTP와 직접 조작에서 접속 주소·출처와 Serve의 로그인 계정 검사 |
 | | `file-transfer.js`, `transfer-ui.js`, `outbox.js`, `receive-dest.js`, `transfer-error.js` | 옮기기: 파일·폴더·글 주고받기, PC에서 보낸 목록, 저장할 곳 |
 | | `terminal-mirror.js` | 채팅 보기: 터미널 출력을 글자 화면으로 복원 |
-| `remote/` | `auto-start-remote.ps1` | Herdr와 서버 실행 → Tailscale 연결 대기 → `tailscale serve --bg 7788` → 주소 저장 |
+| `remote/` | `auto-start-remote.ps1`, `tailscale-serve.ps1` | Herdr와 서버 실행 → Tailscale 계정과 HTTPS 443 설정 확인 → 주소 저장 |
 | | `server.cmd` | 서버를 켜고, 멈추면 다시 켜기 |
 | | `standalone-server.js` | (VS Code 방식) VS Code가 꺼져 있을 때 대신 여는 서버 |
 | | `pc-control.ps1` | 화면 캡처, 마우스·키 입력 |
@@ -130,28 +130,43 @@ Get-Content "$env:LOCALAPPDATA\vscode-remote\auto-start.log" -Tail 30
 | 아이폰에서 안 열림 | 아이폰 Tailscale(VPN) 켜짐, PC 절전·종료 여부 |
 | serve status 비어 있음 | 시작프로그램의 `HerdrRemoteAutoStart.vbs` 더블클릭 |
 | https 인증서 오류 | 관리 콘솔 HTTPS Certificates |
-| 며칠 뒤 끊김 | Key expiry 해제 여부 |
+| 며칠 뒤 끊김 | Tailscale 기기 키 만료 여부와 로그인 상태 확인 |
+| 403 또는 주소가 안 나옴 | PC와 아이폰이 같은 계정인지 확인. [자동 시작 로그의 오류별 조치](docs/동작_원리.md#접속이-안-될-때) 참고 |
 | 작업실에 "Herdr와 연결이 끊겨…" | PC에서 Herdr 실행 |
 | 서버가 안 켜짐 | `auto-start.log`에 `node.exe not found`가 있으면 Node.js 설치 |
 | 채팅 보기 글자가 어긋남 | 그 앱(Claude 등)을 새로 열기, 또는 PC에서 터미널 패널 크기를 한 번 바꾸기 |
-| 공개 해제 | `tailscale serve reset` |
+| 원격 공유 해제 | 아래 제거 절차에서 원격 전용 443번만 해제 |
 
 ## 제거
 0. `powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\vscode-remote\explorer-menu.ps1" -Remove` (탐색기 우클릭 메뉴 지우기)
 1. 시작프로그램의 `HerdrRemoteAutoStart.vbs` 삭제 → PC 다시 시작
 2. `%LOCALAPPDATA%\vscode-remote` 폴더 삭제 (작업 메모와 알림 등록도 함께 지워집니다)
-3. `tailscale serve reset`
+3. `tailscale serve status`에서 443번이 원격 전용이고 `127.0.0.1:7788`로 연결되는지 확인한 뒤 `tailscale serve --https=443 off`를 실행합니다. 다른 서비스가 쓰는 포트는 그대로 둡니다.
 4. (관리자 도우미를 설치했다면) 작업 스케줄러에서 `HerdrRemote-InputAgent`, `HerdrRemote-PressNo` 삭제
 
 VS Code 방식은 [VS Code로 쓰기](docs/VS_Code로_쓰기.md#제거)를 보세요.
 
 ## 주의
 - Windows 전용입니다. 화면 캡처·입력은 PowerShell과 `user32.dll`로 처리합니다.
-- 이 도구는 PC를 원격으로 조작합니다. Tailscale 계정 보안(2단계 인증)을 꼭 켜 두세요. 같은 tailnet에 들어온 기기는 모두 접속해 PC를 조작하고 작업 폴더의 파일을 받을 수 있습니다.
+- 같은 Tailscale 계정의 기기에서 PC를 조작하고 파일을 받을 수 있습니다. 2단계 인증을 켜고 분실한 기기는 Tailscale에서 해제하세요. 공유받은 다른 사용자와 사용자 정보가 없는 태그 기기는 접속할 수 없습니다.
+- PC 내부의 프로그램은 여전히 로컬 주소로 접근할 수 있습니다. 신뢰할 수 있는 개인 PC에서 사용하세요.
+
+## 개발용 시험
+Windows에서 `extension` 폴더를 열어 `npm ci`, `npm test`를 차례로 실행합니다. 가짜 Herdr와 Tailscale 설정을 사용하므로 시험 중 실제 터미널에 문자를 보내거나 공유 설정을 바꾸지 않습니다.
+
+브라우저 시험은 `PLAYWRIGHT_PATH`에 설치된 Playwright 패키지 경로를 지정하고 해당 버전의 Chromium과 WebKit을 설치한 뒤 실행합니다. 설치된 Chrome을 쓰려면 `CHROMIUM_PATH`에 실행 파일 경로를 지정합니다.
+
+```powershell
+node tests/browser-safari.cjs
+node tests/browser-reconnect.cjs
+npm run test:browser
+```
 - 개인 작업용으로 만든 도구라 환경에 따라 손볼 곳이 있을 수 있습니다.
 
 ## 업데이트
 새 버전을 받아 `install.bat`을 다시 실행합니다. 원격이 저절로 다시 시작하고, 저장한 작업·메모는 그대로 남습니다.
+
+**2026-12-27** 원격 접속을 PC와 같은 Tailscale 계정으로 제한했습니다. 업데이트할 때 원격 서버와 시작 스크립트를 함께 교체하세요. 연결이 멈추면 Herdr와 아이폰이 각각 다시 연결합니다. 전송 결과를 받지 못한 명령은 자동 재전송하지 않으므로 PC 화면을 먼저 확인하세요.
 
 **2026-12-23 Herdr가 기본이 됐습니다:** 저장소 이름이 `vscode-iphone-remote`에서 `herdr-iphone-remote`로 바뀌었습니다. 옛 주소도 그대로 열립니다. VS Code 방식으로 쓰던 PC는 업데이트해도 그 방식이 유지됩니다.
 

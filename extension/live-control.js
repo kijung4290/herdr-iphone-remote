@@ -28,6 +28,7 @@ function toLines(m) {
     case 'h': case 'a': case 'x': return [type];
     case 's': return a === 0 || a === 1 || a === 2 || a === 3 ? [`s ${a}`] : [];
     case 'm': case 'r': case 'w': {
+      if (!Number.isFinite(a) || !Number.isFinite(b)) return [];
       const x = type === 'm' ? whole(a * 65535, 0, 65535) : whole(a, -3000, 3000);
       const y = type === 'm' ? whole(b * 65535, 0, 65535) : whole(b, -3000, 3000);
       return x === null || y === null ? [] : [`${type} ${x} ${y}`];
@@ -104,7 +105,9 @@ function createLiveControl({ script, admin = null, log = () => {}, start = () =>
 
   function begin(ws) {
     if (session) end(session, 4001);
-    const s = { ws, proc: start(), done: false, count: {}, screen: 0, barred: '', viaAdmin: false, helper: '', shown: '', beats: 0 };
+    let proc;
+    try { proc = start(); } catch (_) { log('live control: worker start failed'); ws.close(1011); return; }
+    const s = { ws, proc, done: false, count: {}, screen: 0, barred: '', viaAdmin: false, helper: '', shown: '', beats: 0 };
     // 화면에는 관리자 도우미로도 안 될 때만 막혔다고 알린다
     const show = (by, waiting = false) => { const now = by && by + waiting; if (now === s.shown) return; s.shown = now; ws.send(Buffer.from('\u0002' + JSON.stringify({ barred: by, waiting }))); };
     const queue = admin && createAdminQueue(admin, state => {
@@ -127,6 +130,7 @@ function createLiveControl({ script, admin = null, log = () => {}, start = () =>
     log('live control: start');
     let chunks = [], size = 0, need = -1;
     s.proc.stdout.on('data', chunk => {
+      if (s.done) return;
       chunks.push(chunk);
       size += chunk.length;
       while (need < 0 ? size >= 4 : size >= need) {
@@ -160,6 +164,8 @@ function createLiveControl({ script, admin = null, log = () => {}, start = () =>
       const lines = toLines(m);
       if (lines.length && !['a', 'h', 's', 'x'].includes(m[0])) s.count[m[0]] = (s.count[m[0]] || 0) + 1;
       if (!lines.length || s.done) return;
+      // 화면 변화가 없어도 휴대폰이 끊어진 연결을 알아차릴 수 있게 응답한다.
+      if (m[0] === 'h') ws.send(Buffer.from([0]));
       const own = ['a', 's'].includes(m[0]);
       if (s.barred && queue && !own) {
         // 막힌 동안에는 1초마다 오는 'h'로 도우미가 되는지 다시 확인한다.

@@ -32,5 +32,5 @@ Herdr 대신 VS Code 터미널로 원격을 쓰는 방식입니다. VS Code 확�
 1. `explorer-menu.ps1 -Remove` 실행 (탐색기 우클릭 메뉴 지우기)
 2. `%USERPROFILE%\.vscode\extensions\custom.ai-terminal-studio-1.0.0` 폴더 삭제 (`argv.json`의 `enable-proposed-api` 줄도 지워도 됩니다)
 3. 시작프로그램의 `VSCodeRemoteAutoStart.vbs` 삭제
-4. `tailscale serve reset`
+4. `tailscale serve status`에서 HTTPS 443번이 이 원격 전용이고 7788번으로 연결되는지 확인한 뒤 `tailscale serve --https=443 off` 실행
 5. (관리자 도우미를 설치했다면) 작업 스케줄러에서 `VSCodeRemote-InputAgent`, `VSCodeRemote-PressNo` 삭제
