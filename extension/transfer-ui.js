@@ -420,7 +420,7 @@
     sheet.replaceChildren(title, node('p', '', canTrash ? '목록에서만 지우면 PC에 저장된 파일은 그대로 남습니다. PC 파일도 지우면 휴지통으로 가므로 PC에서 되살릴 수 있습니다.' : '목록에서만 지웁니다. PC에 있는 원본은 그대로 남습니다.'));
     if (canTrash) sheet.append(choice('tfRemoveFile', 'PC 파일도 지우기 (휴지통)', ' danger', () => run(true)));
     sheet.append(choice('tfRemoveList', '목록에서만 지우기', canTrash ? ' plain' : '', () => run(false)), choice('tfRemoveCancel', '취소', ' plain', closeNotifySheet));
-    document.body.classList.add('sheet-open');
+    showRemoteSheet($('tfRemoveCancel'));
   }
   $('tfDelete').onclick = askDelete;
   // 보내기 화면에서 이 기기 등이 PC로 보낸 파일 목록을 연다

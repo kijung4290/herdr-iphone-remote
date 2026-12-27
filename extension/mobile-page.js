@@ -34,7 +34,7 @@ function getIphoneWebAppHtml(build = '') {
       --label: #f1f3f6;
       --label-2: #c0c6d0;
       --label-3: #a4adbc;
-      --bar: rgba(43, 46, 53, 0.86);
+      --bar: #222b3a;
       --blue: #9bc2ff;
       --accent-fill: #2c3d59;
       --accent-stroke: #56729a;
@@ -50,24 +50,24 @@ function getIphoneWebAppHtml(build = '') {
     @media (prefers-color-scheme: light) {
       :root {
         color-scheme: light;
-        --bg: #edf0f4;
-        --grouped: #fafbfc;
+        --bg: #f1f5fa;
+        --grouped: #ffffff;
         --field-bg: #ffffff;
         --fill: #e7eaf0;
         --thumb: #ffffff;
         --sep: #cdd3dd;
         --edge-light: rgba(255, 255, 255, 0.94);
-        --label: #242830;
+        --label: #15243b;
         --label-2: #515b6a;
         --label-3: #5d687a;
-        --bar: rgba(248, 249, 252, 0.86);
-        --blue: #1559b4;
+        --bar: #f8fafe;
+        --blue: #1756ca;
         --accent-fill: #e2ebfb;
         --accent-stroke: #a5bee6;
         --action-bg: #1a50a4;
         --action: linear-gradient(180deg, #2866c8, var(--action-bg));
-        --green: #1f7049;
-        --red: #aa343d;
+        --green: #087760;
+        --red: #b62d40;
         --orange: #865019;
         --shadow: 0 1px 3px rgba(45, 55, 78, 0.15);
         --panel-shadow: 0 12px 30px rgba(51, 63, 91, 0.13);
@@ -95,19 +95,21 @@ function getIphoneWebAppHtml(build = '') {
     button:active { opacity: 0.55; }
     button:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
 
-    /* 내비게이션 바: 반투명 블러 + 컴팩트 헤더 (화면 영역을 더 넓게 확보) */
+    /* 스크롤 중에도 PC 이름과 연결 상태가 선명하게 보이도록 배경을 채운다. */
     .nav {
       position: sticky; top: 0; z-index: 20;
       margin: 0 calc(-1 * var(--gutter-r)) 0 calc(-1 * var(--gutter-l));
       padding: calc(6px + env(safe-area-inset-top)) var(--gutter-r) 8px var(--gutter-l);
       background: var(--bar);
-      -webkit-backdrop-filter: saturate(130%) blur(18px);
-      backdrop-filter: saturate(130%) blur(18px);
       border-bottom: 1px solid var(--sep);
       display: flex; align-items: center; justify-content: space-between; gap: 10px;
     }
-    .nav-left { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
-    .nav h1 { font-size: 21px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.15; white-space: nowrap; }
+    .nav-left { min-width: 0; display: flex; align-items: center; gap: 9px; }
+    .nav-brand { width: 34px; height: 34px; flex: none; color: white; background: var(--action); border-radius: 10px; padding: 6px; }
+    .nav h1 { font-size: 18px; font-weight: 720; line-height: 1.15; letter-spacing: -.035em; }
+    .nav-caption { min-width: 0; }
+    .nav-caption h1 { white-space: nowrap; }
+    #statusText { text-overflow: ellipsis; overflow: hidden; }
     .status { display: flex; align-items: center; gap: 5px; font-size: 12px; color: var(--label-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--label-3); flex: none; }
     .dot.live { background: var(--green); animation: pulse 2s ease-in-out infinite; }
@@ -131,9 +133,11 @@ function getIphoneWebAppHtml(build = '') {
       flex: 1; min-width: 0; padding: 7px 4px; border-radius: 7px;
       font-size: 13px; font-weight: 500; white-space: nowrap;
     }
-    .segmented button.on { background: var(--thumb); color: var(--label); font-weight: 600; box-shadow: var(--shadow); }
+    .segmented button.on { background: var(--thumb); color: var(--blue); font-weight: 600; box-shadow: var(--shadow); }
     .segmented button:active { opacity: 1; transform: scale(0.96); }
 
+    .screen-switch { display: flex; align-items: stretch; gap: 8px; }
+    #screenSeg { flex: 1; min-width: 0; }
     .stack { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
 
     /* 원격 화면: 좌우 여백을 줄이고 높이를 키워 시원하게 표시 */
@@ -176,7 +180,10 @@ function getIphoneWebAppHtml(build = '') {
       align-items: center; justify-content: center; gap: 10px;
       font-size: 13px; color: rgba(235, 235, 245, 0.6); pointer-events: none;
     }
-    .placeholder.hidden { display: none; }
+    .placeholder.hidden, .placeholder.failed .spinner { display: none; }
+    .viewer:has(.placeholder.failed:not(.hidden)) { overflow: hidden; }
+    .placeholder.failed { z-index: 7; background: #15181e; color: #f1f5fa; pointer-events: auto; }
+    .placeholder button { min-height: 44px; padding: 0 16px; border-radius: 10px; background: #e2ebfb; color: #1559b4; font-weight: 650; }
     .spinner {
       width: 22px; height: 22px; border-radius: 50%;
       border: 2.5px solid rgba(235, 235, 245, 0.18); border-top-color: rgba(235, 235, 245, 0.75);
@@ -238,7 +245,7 @@ function getIphoneWebAppHtml(build = '') {
       100% { opacity: 1; transform: scale(1); }
     }
     .lp-btn {
-      min-height: 42px; padding: 5px 2px; border-radius: 10px; font-size: 12px; font-weight: 600;
+      min-height: 44px; padding: 5px 2px; border-radius: 10px; font-size: 12px; font-weight: 600;
       color: rgba(235, 235, 245, 0.9); background: rgba(118, 118, 128, 0.26);
       display: flex; flex-direction: column; align-items: center; gap: 2px;
     }
@@ -257,7 +264,7 @@ function getIphoneWebAppHtml(build = '') {
       padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
     }
     /* 맞춤: 화면 전체가 한 번에 보이게 줄인다. 클릭 좌표 계산이 맞도록 이미지 상자 = 실제 그림 크기 */
-    body.fs .viewer.fit { display: flex; align-items: center; justify-content: center; }
+    body.fs .viewer.fit:not(.text-mode) { display: flex; align-items: center; justify-content: center; }
     body.fs .viewer.fit .img-container { width: auto; }
     body.fs .viewer.fit .img-container img {
       width: auto;
@@ -265,6 +272,12 @@ function getIphoneWebAppHtml(build = '') {
       max-height: calc(100vh - env(safe-area-inset-top) - env(safe-area-inset-bottom));
       max-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom));
     }
+    /* 글자 보기에서는 조작 막대 위에 마지막 줄까지 표시한다. */
+    body.fs .viewer.text-mode { background: #fff; }
+    body.fs:not(.fs-bar-hidden) .viewer.text-mode { bottom: calc(126px + env(safe-area-inset-bottom)); padding-bottom: 0; }
+    body.fs .viewer.text-mode .term-text { padding-bottom: 20px; }
+    body.fs .fs-bar .segmented button { min-height: 44px; }
+    .fs-bar.reading .fs-mouse, .fs-bar:not(.reading) .fs-read { display: none; }
     .fs-bar, .fs-reveal { display: none; }
     body.fs .fs-bar {
       position: fixed; z-index: 55; left: 50%; transform: translateX(-50%);
@@ -277,25 +290,25 @@ function getIphoneWebAppHtml(build = '') {
     }
     body.fs .fs-bar .segmented { background: rgba(118, 118, 128, 0.24); }
     body.fs .fs-bar .segmented button.on { background: #535862; color: #fff; }
-    .fs-row { display: flex; gap: 8px; }
+    .fs-row { display: flex; gap: 4px; }
     .fs-btn {
-      flex: 1; height: 34px; border-radius: 9px; font-size: 13px; font-weight: 600;
+      flex: 1; min-width: 44px; min-height: 44px; border-radius: 9px; font-size: 12px; font-weight: 600;
       background: rgba(118, 118, 128, 0.24);
     }
     .fs-btn.close { flex: none; width: 52px; background: var(--action); }
     /* 가로로 눕히면 높이가 귀하니 조작 막대를 한 줄로 */
     @media (orientation: landscape) and (max-height: 500px) {
-      body.fs .fs-bar { flex-direction: row; width: min(760px, calc(100vw - 20px)); padding: 6px; }
-      body.fs .fs-bar .segmented { flex: 1.4; }
-      body.fs .fs-bar .fs-row { flex: 1; }
-      body.fs .fs-bar .fs-btn { white-space: nowrap; min-width: 0; padding: 0 6px; }
+      body.fs .fs-bar { flex-direction: row; width: min(760px, calc(100vw - 20px - env(safe-area-inset-left) - env(safe-area-inset-right))); padding: 6px; }
+      body.fs .fs-bar .segmented { flex: 1; }
+      body.fs .fs-bar .fs-row { flex: 1.3; }
+      body.fs:not(.fs-bar-hidden) .viewer.text-mode { bottom: calc(66px + env(safe-area-inset-bottom)); }
     }
     body.fs.fs-bar-hidden .fs-bar { display: none; }
     body.fs.fs-bar-hidden .fs-reveal {
       display: grid; place-items: center;
       position: fixed; z-index: 55;
       right: calc(12px + env(safe-area-inset-right)); bottom: calc(12px + env(safe-area-inset-bottom));
-      width: 40px; height: 40px; border-radius: 50%; color: #fff;
+      width: 44px; height: 44px; border-radius: 50%; color: #fff;
       background: rgba(28, 28, 30, 0.6);
       -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px);
     }
@@ -316,12 +329,20 @@ function getIphoneWebAppHtml(build = '') {
     }
     .menu-tab {
       display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
-      padding: 8px 4px; border-radius: 9px; font-size: 12px; font-weight: 600; color: var(--label-2);
+      white-space: nowrap; padding: 8px 2px; border-radius: 9px; font-size: 12px; font-weight: 600; color: var(--label-2);
     }
     .menu-tab svg { width: 18px; height: 18px; }
     .menu-tab.on { background: var(--accent-fill); color: var(--blue); box-shadow: inset 0 0 0 1px var(--accent-stroke); }
     .menu-tab:active { opacity: 1; transform: scale(0.95); }
     .tab-pane { display: none; }
+    .tools-panel { container-type: inline-size; min-width: 0; }
+    @container (max-width: 345px) {
+      #workspaceRoot .ws-heading { flex-direction: column; align-items: stretch; gap: 8px; }
+      #workspaceRoot .ws-eyebrow { display: none; }
+      #workspaceRoot .ws-head-actions button { flex: 1; }
+      #workspaceRoot .ws-task-actions { justify-content: space-between; column-gap: 4px; padding-inline: 6px; }
+      .menu-tab { font-size: 11.5px; }
+    }
     .tab-pane.on { display: block; }
 
     /* 옮기기 탭 */
@@ -397,16 +418,12 @@ function getIphoneWebAppHtml(build = '') {
 
     /* 사용자 정의 자주 쓰는 명령어 칩 */
     .custom-cmds { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 10px; }
-    .custom-chip {
-      display: inline-flex; align-items: center; gap: 6px;
-      padding: 7px 12px; border-radius: 999px; background: var(--fill);
-      font-size: 13px; font-weight: 500;
-    }
-    .custom-chip .del {
-      display: inline-grid; place-items: center; width: 16px; height: 16px;
-      border-radius: 50%; background: rgba(255, 69, 58, 0.22); color: var(--red);
-      font-size: 11px; line-height: 1;
-    }
+    .custom-chip { display: flex; align-items: stretch; min-width: 0; max-width: 100%; background: var(--fill); border-radius: 11px; }
+    .custom-chip button { min-width: 44px; min-height: 44px; padding: 6px 12px; font: 600 14px ui-monospace, monospace; color: var(--blue); overflow-wrap: anywhere; }
+    .custom-chip .del { flex: none; cursor: pointer; border-left: 1px solid var(--sep); color: var(--red); font: 20px system-ui; }
+    .add-cmd-row input, .add-cmd-row button, .chip { min-height: 44px; }
+    .add-cmd-row input::placeholder { color: var(--label-2); }
+    .add-cmd-row input:focus { outline: 2px solid var(--blue); }
     .add-cmd-row { display: flex; gap: 6px; margin-top: 10px; }
     .add-cmd-row input {
       flex: 1; min-width: 0; border: 0; outline: none; border-radius: 10px;
@@ -444,11 +461,11 @@ function getIphoneWebAppHtml(build = '') {
       width: 44px; height: 44px; border-radius: 50%; flex: none;
       display: grid; place-items: center; background: var(--action); color: #fff;
     }
-    .attach { width: 36px; height: 44px; flex: none; display: grid; place-items: center; color: var(--label-2); margin-left: -6px; }
+    .attach { width: 44px; height: 44px; flex: none; display: grid; place-items: center; color: var(--label-2); margin-left: 0; }
     .attach svg { width: 20px; height: 20px; }
     .attach:disabled { opacity: 0.4; }
     .attach[hidden] { display: none; }
-    .mic { width: 40px; height: 44px; flex: none; display: grid; place-items: center; color: var(--label-2); border-radius: 12px; }
+    .mic { width: 44px; height: 44px; flex: none; display: grid; place-items: center; color: var(--label-2); border-radius: 12px; }
     .mic svg { width: 21px; height: 21px; }
     .mic:disabled { opacity: 0.4; }
     .mic .stop { display: none; }
@@ -472,6 +489,8 @@ function getIphoneWebAppHtml(build = '') {
       background: var(--fill); color: var(--label); font-size: 12.5px; font-weight: 600;
       white-space: nowrap; text-align: center;
     }
+    #pane-cmd .clip-btn { display: flex; align-items: center; justify-content: center; gap: 5px; word-break: keep-all; }
+    .clip-btn svg { flex: none; width: 16px; height: 16px; }
     .clip-btn.primary { background: var(--accent-fill); color: var(--blue); }
     .clip-btn.clear { color: var(--label-2); }
     .clip-btn:active { opacity: 1; transform: scale(0.95); background: var(--thumb); }
@@ -480,7 +499,7 @@ function getIphoneWebAppHtml(build = '') {
     .keys { display: flex; flex-direction: column; gap: 8px; }
     .keyrow { display: grid; gap: 8px; }
     .keyrow.c4 { grid-template-columns: repeat(4, 1fr); }
-    .keyrow.c5 { grid-template-columns: repeat(5, 1fr); }
+    .keyrow.c5 { grid-template-columns: repeat(5, 1fr); gap: 5px; }
     .key {
       height: 52px; border-radius: 10px; background: var(--fill);
       display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
@@ -493,6 +512,7 @@ function getIphoneWebAppHtml(build = '') {
 
     /* AI 에이전트 목록 (설정 앱 스타일) */
     .list { background: var(--grouped); border-radius: 12px; overflow: hidden; }
+    #pcList .row.destructive { border-top: 1px solid var(--sep); color: var(--red); }
     .row {
       width: 100%; display: flex; align-items: center; gap: 12px;
       padding: 0 16px; min-height: 52px; text-align: left;
@@ -534,7 +554,7 @@ function getIphoneWebAppHtml(build = '') {
       opacity: 0; pointer-events: none; transition: opacity 0.25s ease;
     }
     .sheet {
-      visibility: hidden;
+      visibility: hidden; width: min(100%, 540px); margin-inline: auto; max-height: calc(95dvh - env(safe-area-inset-top)); overflow: auto; overscroll-behavior: contain;
       position: fixed; left: 0; right: 0; bottom: 0; z-index: 41;
       background: var(--grouped); border-radius: 14px 14px 0 0;
       padding: 8px 20px calc(24px + env(safe-area-inset-bottom));
@@ -543,7 +563,7 @@ function getIphoneWebAppHtml(build = '') {
     .sheet-open .sheet-backdrop { opacity: 1; pointer-events: auto; }
     .sheet-open .sheet { visibility: visible; transform: translateY(0); }
     .grabber { width: 36px; height: 5px; border-radius: 3px; background: var(--label-3); margin: 0 auto 14px; }
-    .sheet h2 { font-size: 20px; font-weight: 700; letter-spacing: -0.02em; margin-bottom: 6px; }
+    .sheet h2 { overflow-wrap: anywhere; font-size: 20px; font-weight: 700; letter-spacing: -0.02em; margin-bottom: 6px; }
     .sheet p { font-size: 15px; color: var(--label-2); margin-bottom: 16px; }
     .steps { list-style: none; counter-reset: step; margin-bottom: 18px; }
     .steps li { counter-increment: step; display: flex; gap: 10px; align-items: center; padding: 8px 0; font-size: 15px; }
@@ -560,6 +580,7 @@ function getIphoneWebAppHtml(build = '') {
     .big-btn.danger { background: #aa343d; }
 
     /* ---- 모바일 배치: 화면은 위, 입력창은 엄지가 닿는 맨 아래에 고정 ---- */
+    html { scroll-padding-bottom: calc(var(--dock-h, 120px) + var(--ime-offset, 0px) + 8px); }
     body { padding-bottom: calc(var(--dock-h, 120px) + var(--ime-offset, 0px) + 16px); }
     .viewer { min-height: clamp(145px, 24vh, 245px); max-height: clamp(180px, 39dvh, 425px); }
     .toast { bottom: calc(var(--dock-h, 120px) + var(--ime-offset, 0px) + 10px); }
@@ -567,7 +588,6 @@ function getIphoneWebAppHtml(build = '') {
       position: fixed; left: 0; right: 0; bottom: var(--ime-offset, 0px); z-index: 25;
       padding: 8px max(10px, env(safe-area-inset-right)) calc(8px + env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
       background: var(--bar);
-      -webkit-backdrop-filter: saturate(130%) blur(18px); backdrop-filter: saturate(130%) blur(18px);
       border-top: 1px solid var(--sep);
       box-shadow: inset 0 1px 0 var(--edge-light);
       display: grid; gap: 6px;
@@ -600,32 +620,39 @@ function getIphoneWebAppHtml(build = '') {
     .dock-key.tint { color: var(--green); }
     .dock-key.danger { color: var(--red); }
     .dock-key:active { opacity: 1; transform: scale(0.94); background: var(--thumb); }
-    .dock .field { min-width: 0; flex: 1; background: var(--field-bg); box-shadow: inset 0 0 0 1px var(--sep); }
+    .dock .field { gap: 2px; padding-left: 4px; min-width: 0; flex: 1; background: var(--field-bg); box-shadow: inset 0 0 0 1px var(--sep); }
+    .dock .field:has(.attach[hidden]) { padding-left: 12px; }
+    .dock-target:not(.pc-mode):not(.is-missing) { background: var(--accent-fill); color: var(--blue); }
+    .dock-target:not(.pc-mode)::after { content: ""; flex: none; margin-left: auto; width: 6px; height: 6px; border-right: 1.5px solid; border-bottom: 1.5px solid; transform: rotate(-45deg); }
+    .dock-target.pc-mode { color: var(--orange); box-shadow: inset 0 0 0 1px currentColor; }
     .dock .field:focus-within { box-shadow: inset 0 0 0 1.5px var(--blue); }
     .remote-layout { max-width: 1560px; margin-inline: auto; }
     #mainMenuTabs, #workspaceAgents, #viewerWrap { scroll-margin-top: calc(66px + env(safe-area-inset-top)); }
-    .tools-panel { min-width: 0; }
     @media (max-width: 380px) {
-      .nav-left { flex-direction: column; align-items: start; gap: 0; }
+      #screenSeg button { font-size: 12px; padding-inline: 1px; }
+      .screen-switch { gap: 4px; }
+      .screen-switch svg { display: none; }
+      .nav-actions { gap: 2px; }
+      .nav { gap: 4px; }
+      .nav-left { gap: 6px; }
+      .text-tools .text-meta { visibility: hidden; }
+      .dock-target.pc-mode b { display: none; }
+      #clickSeg button { font-size: 12px; padding-inline: 1px; }
       .cmd-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .quick-toggle { padding-inline: 8px; }
-      .dock .field { gap: 2px; padding-left: 12px; }
-      .dock .mic { width: 36px; }
-    }
-    @media (min-width: 520px) and (max-height: 500px) and (orientation: landscape) {
-      body:not(.fs) .dock { grid-template-columns: minmax(250px, 4fr) minmax(220px, 5fr); align-items: center; }
-      .viewer { min-height: 130px; }
+      .dock .field { gap: 0; }
+      .dock-compose { gap: 4px; }
     }
     @media (min-width: 740px) and (min-height: 520px) {
       body { --gutter-l: max(18px, env(safe-area-inset-left)); --gutter-r: max(18px, env(safe-area-inset-right)); }
-      .remote-layout { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(285px, 1fr); gap: clamp(12px, 2vw, 28px); align-items: start; padding-block: 14px; }
+      .remote-layout { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(310px, 1fr); gap: clamp(12px, 2vw, 28px); align-items: start; padding-block: 14px; }
       .stack { min-width: 0; margin: 0; }
       body:not(.fs) .viewer { width: 100%; margin: 0; min-height: clamp(205px, 33dvh, 440px); max-height: max(205px, calc(100dvh - var(--dock-h, 120px) - 260px)); }
       .tools-panel { border-left: 1px solid var(--sep); padding-left: clamp(12px, 1.4vw, 20px); max-height: calc(100dvh - var(--dock-h, 120px) - 110px - env(safe-area-inset-top)); overflow: auto; overscroll-behavior: contain; scroll-padding-top: 64px; }
       .menu-tabs { margin-top: 0; position: sticky; top: 0; z-index: 2; }
       #workspaceAgents, #mainMenuTabs { scroll-margin-top: 4px; }
       .tools-panel .cmd-grid { grid-template-columns: repeat(auto-fit, minmax(115px, 1fr)); }
-      body:not(.fs) .dock { grid-template-columns: minmax(285px, 0.82fr) minmax(0, 1.5fr); align-items: center; column-gap: 20px; padding-inline: max(var(--gutter-l), calc((100% - 1560px) / 2)) max(var(--gutter-r), calc((100% - 1560px) / 2)); }
+      body:not(.fs) .dock { grid-template-columns: minmax(290px, 0.82fr) minmax(0, 1.5fr); align-items: center; column-gap: 20px; padding-inline: max(var(--gutter-l), calc((100% - 1560px) / 2)) max(var(--gutter-r), calc((100% - 1560px) / 2)); }
     }
     /* 채팅 보기: 터미널 글자를 휴대폰 폭에 맞춰 다시 줄바꿈한다. 색은 PC 터미널(흰 바탕) 설정과 같게 둔다 */
     .term-text {
@@ -642,7 +669,7 @@ function getIphoneWebAppHtml(build = '') {
     /* 전체 화면 앱의 옆 창(대시보드 등)은 접어서 위에 둔다 */
     .term-side { margin: 0 0 8px; padding: 0 0 8px; border-bottom: 1px solid #e5e5ea; }
     .term-side summary {
-      min-height: 36px; display: flex; align-items: center; gap: 6px; cursor: pointer;
+      min-height: 44px; display: flex; align-items: center; gap: 6px; cursor: pointer;
       font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
       font-size: 12px; color: #5d687a; list-style: none;
     }
@@ -668,11 +695,43 @@ function getIphoneWebAppHtml(build = '') {
     .viewer.text-mode .img-container { display: none; }
     .viewer.text-mode .term-text { display: block; }
     body:not(.fs) .viewer.text-mode {
-      height: calc(100dvh - var(--dock-h, 120px) - var(--ime-offset, 0px) - 190px - env(safe-area-inset-top));
-      min-height: 220px; max-height: none;
+      height: calc(100dvh - var(--dock-h, 120px) - var(--ime-offset, 0px) - 258px - env(safe-area-inset-top));
+      min-height: 78px; max-height: none;
     }
     @media (min-width: 740px) and (min-height: 520px) {
-      body:not(.fs) .viewer.text-mode { height: max(260px, calc(100dvh - var(--dock-h, 120px) - 200px)); }
+      body:not(.fs) .viewer.text-mode { height: max(260px, calc(100dvh - var(--dock-h, 120px) - 202px)); }
+    }
+    /* 세로 화면은 메뉴 두께를 남기고, 가로 화면은 짧은 공간을 두 열로 나눈다. */
+    @media (max-width: 739px) and (orientation: portrait) {
+      body:not(.fs) .viewer:not(.text-mode) {
+        min-height: 110px; max-height: max(110px, calc(100dvh - var(--dock-h, 120px) - 322px - env(safe-area-inset-top)));
+      }
+    }
+    @media (max-height: 599px) and (max-width: 739px), (orientation: landscape) and (max-height: 519px) {
+      .dock-keys { grid-template-columns: repeat(12, minmax(44px, 1fr)); overflow-x: auto; }
+    }
+    @media (min-width: 560px) and (max-height: 519px) and (orientation: landscape) {
+      .remote-layout { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(298px, 1fr); gap: 12px; padding-block: 6px; align-items: start; }
+      .stack { min-width: 0; margin-top: 0; gap: 4px; }
+      .tools-panel { max-height: max(150px, calc(100dvh - var(--dock-h, 120px) - 73px - env(safe-area-inset-top))); overflow: auto; overscroll-behavior: contain; scroll-padding-top: 66px; }
+      .menu-tabs { position: sticky; top: 0; z-index: 2; margin-top: 0; }
+      #workspaceAgents, #mainMenuTabs { scroll-margin-top: 4px; }
+      body:not(.fs) .dock { grid-template-columns: minmax(250px, 4fr) minmax(0, 5fr); align-items: center; }
+      body:not(.fs) .viewer { width: 100%; margin: 0; min-height: 94px; max-height: max(94px, calc(100dvh - var(--dock-h, 120px) - 228px)); }
+      body:not(.fs) .viewer.text-mode { height: max(78px, calc(100dvh - var(--dock-h, 120px) - 172px)); min-height: 78px; max-height: none; }
+    }
+    @media (min-width: 560px) and (max-width: 739px) and (orientation: landscape) and (max-height: 519px) {
+      .nav { position: relative; }
+      .quick-toggle { padding-inline: 4px; }
+      .dock-compose, .dock-top, .screen-switch { gap: 4px; }
+      .dock-target { padding-inline: 6px; }
+      .dock-target b, .screen-switch svg, .text-tools .text-meta { display: none; }
+      .dock .segmented button { padding-inline: 6px; min-width: 44px; }
+      .remote-layout { grid-template-columns: minmax(0, 1fr) minmax(268px, 44%); gap: 8px; padding-block: 4px; }
+      .screen-switch button, #clickSeg button { font-size: 12px; padding-inline: 2px; }
+      .screen-switch .live-open-btn { padding-inline: 6px; }
+      .toolbar .text-tools button { flex: 1; padding-inline: 2px; white-space: nowrap; }
+      .toolbar .text-tools #textBottomBtn { flex: 1.4; }
     }
     .text-tools { display: none; flex: 1; min-width: 0; gap: 6px; align-items: center; }
     .toolbar.text-mode .text-tools { display: flex; }
@@ -683,21 +742,24 @@ function getIphoneWebAppHtml(build = '') {
     }
     .text-tools .text-meta { flex: 1; min-width: 0; font-size: 11px; line-height: 1.4; color: var(--label-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .term-text .tl.rule { white-space: pre; overflow: hidden; }
-    .text-tools #textBottomBtn.has-new { background: var(--action); color: #fff; }
+    .text-tools #textBottomBtn.has-new, .fs-btn.has-new { background: var(--action); color: #fff; }
 
     /* 작업실 카드는 탭 안으로 옮겨 화면을 위로 올린다 */
-    #pane-agent #workspaceRoot { margin: 8px 0 0; padding: 14px; }
+    #pane-agent #workspaceRoot { margin: 12px 0 0; padding: 14px; }
     @media (prefers-reduced-motion: reduce) {
       button { transition: none; }
       .dot.live { animation: none; }
+      .spinner { animation: none; }
+      .sheet, .sheet-backdrop { transition: none; }
     }
   </style>
 </head>
 <body>
   <header class="nav">
     <div class="nav-left">
-      <h1>원격 제어</h1>
-      <div class="status"><span class="dot live" id="liveDot"></span><span id="statusText">연결 중…</span></div>
+      <svg class="nav-brand" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="m4 6 6 6-6 6m9-1h7"/></svg>
+      <div class="nav-caption"><h1>VS Code</h1>
+      <div class="status" role="status"><span class="dot live" id="liveDot"></span><span id="statusText">연결 중…</span></div></div>
     </div>
     <div class="nav-actions">
       <button class="icon-btn" id="bellBtn" onclick="openNotifySheet()" aria-label="알림 설정">
@@ -714,13 +776,15 @@ function getIphoneWebAppHtml(build = '') {
 
   <main class="remote-layout">
   <section class="stack" aria-label="원격 PC 화면">
-    <div class="segmented" id="screenSeg">
-      <button data-v="text" class="on" onclick="setScreenMode('text')">💬 채팅</button>
+    <div class="screen-switch">
+    <div class="segmented" id="screenSeg" role="group" aria-label="화면 선택">
+      <button data-v="text" class="on" onclick="setScreenMode('text')">채팅</button>
       <button data-v="mon1" onclick="setScreenMode('mon1')">모니터 1</button>
       <button data-v="mon2" onclick="setScreenMode('mon2')">모니터 2</button>
     </div>
 
-    <button type="button" class="live-open-btn" id="liveOpenBtn" onclick="openLiveControl()">🖱️ 직접 조작 (실시간 화면·키보드)</button>
+    <button type="button" class="live-open-btn" id="liveOpenBtn" onclick="openLiveControl()"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M4 3l16 7-7 3-3 7zM13 13l7 7"/></svg>직접 조작</button>
+    </div>
 
     <!-- 화면을 누르면 그 위치를 PC 마우스로 실제 클릭합니다 (길게 누르면 클릭 종류 전환) -->
     <div class="viewer" id="viewerWrap" aria-describedby="screenHint">
@@ -732,7 +796,7 @@ function getIphoneWebAppHtml(build = '') {
       </div>
       <!-- 채팅 보기: 선택한 작업 터미널의 글자 (길게 눌러 복사 가능) -->
       <div class="term-text" id="termText" role="log" aria-label="선택한 터미널 내용"></div>
-      <div class="placeholder" id="placeholder"><div class="spinner"></div><span id="placeholderText">화면 불러오는 중</span></div>
+      <div class="placeholder" id="placeholder"><div class="spinner"></div><span id="placeholderText" role="status">화면 불러오는 중</span><button type="button" id="retryScreen" onclick="retryScreen()" hidden>다시 시도</button></div>
     </div>
 
     <div class="toolbar" id="screenToolbar">
@@ -763,16 +827,19 @@ function getIphoneWebAppHtml(build = '') {
   </section>
 
   <!-- 전체화면일 때만 보이는 떠 있는 조작 막대 -->
-  <div class="fs-bar" role="toolbar" aria-label="전체화면 조작">
+  <div class="fs-bar" id="fsBar" role="toolbar" aria-label="전체화면 조작">
     <div class="segmented" id="fsScreenSeg">
       <button data-v="text" class="on" onclick="setScreenMode('text')">채팅</button>
       <button data-v="mon1" onclick="setScreenMode('mon1')">모니터 1</button>
       <button data-v="mon2" onclick="setScreenMode('mon2')">모니터 2</button>
     </div>
     <div class="fs-row">
-      <button class="fs-btn" id="fsClickBtn" onclick="cycleClickType()">클릭</button>
-      <button class="fs-btn" id="fsDragBtn" aria-pressed="false" onclick="toggleScreenDrag()">드래그</button>
-      <button class="fs-btn" id="fsZoomBtn" onclick="cycleFsZoom()">맞춤</button>
+      <button class="fs-btn fs-read" aria-label="글자 작게" onclick="changeTermFont(-1)">가−</button>
+      <button class="fs-btn fs-read" aria-label="글자 크게" onclick="changeTermFont(1)">가+</button>
+      <button class="fs-btn fs-read" id="fsLatest" onclick="scrollTextToBottom()">↓ 최신</button>
+      <button class="fs-btn fs-mouse" id="fsClickBtn" onclick="cycleClickType()">클릭</button>
+      <button class="fs-btn fs-mouse" id="fsDragBtn" aria-pressed="false" onclick="toggleScreenDrag()">드래그</button>
+      <button class="fs-btn fs-mouse" id="fsZoomBtn" onclick="cycleFsZoom()">맞춤</button>
       <button class="fs-btn" onclick="setFsBarHidden(true)">숨기기</button>
       <button class="fs-btn close" onclick="exitFullscreen()">닫기</button>
     </div>
@@ -784,23 +851,23 @@ function getIphoneWebAppHtml(build = '') {
   <!-- 메뉴 탭: 작업실(기본) · 명령어 · 키패드 · 옮기기 · PC 관리 -->
   <div class="tools-panel" id="toolsPanel">
   <nav class="menu-tabs" id="mainMenuTabs" aria-label="원격 메뉴 탭">
-    <button class="menu-tab on" data-tab="agent" onclick="setMenuTab('agent')">
+    <button class="menu-tab on" data-tab="agent" onclick="setMenuTab('agent', true)">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a4 4 0 0 1 4 4v2h2a2 2 0 0 1 2 2v8a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4v-8a2 2 0 0 1 2-2h2V6a4 4 0 0 1 4-4z"/><circle cx="9" cy="13" r="1"/><circle cx="15" cy="13" r="1"/></svg>
       <span>작업실</span>
     </button>
-    <button class="menu-tab" data-tab="cmd" onclick="setMenuTab('cmd')">
+    <button class="menu-tab" data-tab="cmd" onclick="setMenuTab('cmd', true)">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
       <span>명령어</span>
     </button>
-    <button class="menu-tab" data-tab="key" onclick="setMenuTab('key')">
+    <button class="menu-tab" data-tab="key" onclick="setMenuTab('key', true)">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M6 8h.01M10 8h.01M14 8h.01M18 8h.01M8 12h.01M12 12h.01M16 12h.01M7 16h10"/></svg>
       <span>키패드</span>
     </button>
-    <button class="menu-tab" data-tab="send" onclick="setMenuTab('send')">
+    <button class="menu-tab" data-tab="send" onclick="setMenuTab('send', true)">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 20V4M3 8l4-4 4 4M17 4v16M13 16l4 4 4-4"/></svg>
       <span>옮기기</span><b class="tf-badge" id="tfBadge" hidden></b>
     </button>
-    <button class="menu-tab" data-tab="pc" onclick="setMenuTab('pc')">
+    <button class="menu-tab" data-tab="pc" onclick="setMenuTab('pc', true)">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
       <span>PC 관리</span>
     </button>
@@ -821,12 +888,12 @@ function getIphoneWebAppHtml(build = '') {
     <div class="group-title">복사 · 붙여넣기</div>
     <div class="card">
       <div class="clip-bar" aria-label="복사 및 붙여넣기 빠른 도구">
-        <button class="clip-btn" onclick="startPartialSelect()">✂️ 일부선택</button>
-        <button class="clip-btn" onclick="doSelectAll()">🔲 전체선택</button>
-        <button class="clip-btn" onclick="doPcCopy()">📋 PC복사→폰</button>
-        <button class="clip-btn primary" onclick="doPcPaste(false)">📥 PC붙여넣기</button>
-        <button class="clip-btn" onclick="doPcPaste(true)">🔑 비번붙여넣기</button>
-        <button class="clip-btn clear" onclick="clearPromptInput()">입력창 비우기</button>
+        <button class="clip-btn" onclick="startPartialSelect()"><svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M4 9V4h5m6 0h5v5m-5 11h5v-5m-16 0v5h5M8 12h8"/></svg>일부 선택</button>
+        <button class="clip-btn" onclick="doSelectAll()"><svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M4 4h16v16H4zM8 12l3 3 5-6"/></svg>전체 선택</button>
+        <button class="clip-btn" onclick="doPcCopy()"><svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M4 16v4h16v-4M12 3v12m-5-5 5 5 5-5"/></svg>PC → 폰</button>
+        <button class="clip-btn primary" onclick="doPcPaste(false)"><svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M4 16v4h16v-4M12 15V3m-5 5 5-5 5 5"/></svg>PC에 붙이기</button>
+        <button class="clip-btn" onclick="doPcPaste(true)"><svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M13 11a5 5 0 1 1 2 2l-7 7H4v-4zM17 7h.01"/></svg>비번 입력</button>
+        <button class="clip-btn clear" onclick="clearPromptInput()"><svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M9 5h12v14H9l-6-7zM12 9l6 6m-6 0 6-6"/></svg>입력 지우기</button>
       </div>
     </div>
 
@@ -860,9 +927,9 @@ function getIphoneWebAppHtml(build = '') {
       </div>
       <div class="custom-cmds" id="customCmdList"></div>
       <div class="add-cmd-row">
-        <input id="customCmdInput" placeholder="나만의 자주 쓰는 명령어 추가 (예: /compact)"
+        <input id="customCmdInput" aria-label="자주 쓰는 명령어 추가" placeholder="새 명령어"
           autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"
-          onkeydown="if(event.key==='Enter'){event.preventDefault();addCustomCmd();}" />
+          onkeydown="if(event.key==='Enter'&&!event.isComposing&&event.keyCode!==229){event.preventDefault();addCustomCmd();}" />
         <button onclick="addCustomCmd()">+ 추가</button>
       </div>
     </div>
@@ -912,9 +979,9 @@ function getIphoneWebAppHtml(build = '') {
   <!-- 탭: 옮기기 (동작은 transfer-ui.js) -->
   <section class="tab-pane" id="pane-send">
     <div class="segmented" id="tfDirection" role="group" aria-label="옮기는 방향">
-      <button type="button" data-v="in" class="on" aria-pressed="true" aria-label="이 기기로 받기">⬇ 받기</button>
-      <button type="button" data-v="out" aria-pressed="false" aria-label="이 기기에서 보내기">⬆ 보내기</button>
-      <button type="button" data-v="clip" aria-pressed="false">📋 복사한 글</button>
+      <button type="button" data-v="in" class="on" aria-pressed="true" aria-label="이 기기로 받기">↓ 받기</button>
+      <button type="button" data-v="out" aria-pressed="false" aria-label="이 기기에서 보내기">↑ 보내기</button>
+      <button type="button" data-v="clip" aria-pressed="false">복사한 글</button>
     </div>
     <div id="tfIn">
     <div class="chips" id="tfRoots"></div>
@@ -994,19 +1061,19 @@ function getIphoneWebAppHtml(build = '') {
         </span>
         <span class="row-body"><span class="row-name">보안 경고창 '아니오'</span><span class="row-meta">AhnLab</span></span>
       </button>
-      <button class="row" onclick="openConfirmSheet('closeAll')">
+      <button class="row destructive" onclick="openConfirmSheet('closeAll')">
         <span class="app-icon">
           <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>
         </span>
         <span class="row-body"><span class="row-name">모든 창 닫기</span><span class="row-meta">VS Code·Herdr 제외</span></span>
       </button>
-      <button class="row" onclick="openConfirmSheet('restart')">
+      <button class="row destructive" onclick="openConfirmSheet('restart')">
         <span class="app-icon warning">
           <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 1-2.3-5.6M20 4v5h-5"/></svg>
         </span>
         <span class="row-body"><span class="row-name">강제 다시 시작</span></span>
       </button>
-      <button class="row" onclick="openConfirmSheet('powerOff')">
+      <button class="row destructive" onclick="openConfirmSheet('powerOff')">
         <span class="app-icon danger">
           <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 3v8M6.4 6.4a8 8 0 1 0 11.2 0"/></svg>
         </span>
@@ -1022,8 +1089,8 @@ function getIphoneWebAppHtml(build = '') {
   <div class="dock" id="dock">
     <div class="dock-context">
     <div class="dock-top">
-      <button class="dock-target" id="dockTarget" onclick="openWorkspaceTab()" aria-label="입력 대상 바꾸기"><b>보낼 곳</b><span id="dockTargetText">작업을 선택하세요</span></button>
-      <div class="segmented" id="targetSeg">
+      <button class="dock-target" id="dockTarget" onclick="openWorkspaceTab()" aria-describedby="dockTargetText" aria-label="입력 대상 바꾸기"><b>보낼 곳</b><span id="dockTargetText">작업을 선택하세요</span></button>
+      <div class="segmented" id="targetSeg" role="group" aria-label="입력 대상">
         <button data-v="term" class="on" onclick="setTarget('term')">터미널</button>
         <button data-v="pc" onclick="setTarget('pc')">PC 창</button>
       </div>
@@ -1056,7 +1123,7 @@ function getIphoneWebAppHtml(build = '') {
       </button>
       <!-- 형식을 적어 두면 아이폰이 HEIC 사진을 에이전트가 읽을 수 있는 JPEG로 바꿔 준다 -->
       <input type="file" id="attachFile" multiple hidden accept="image/jpeg,image/png,image/webp,image/gif,application/pdf,text/*,.md,.csv,.json,.log,.docx,.xlsx,.pptx,.hwp,.hwpx,.zip">
-      <textarea id="promptInput" rows="1" aria-label="메시지 또는 명령어" placeholder="메시지·명령어" enterkeyhint="send"
+      <textarea id="promptInput" rows="1" aria-label="메시지 또는 명령어" placeholder="메시지" enterkeyhint="send"
         autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"
         oninput="syncSend()" onkeydown="onInputKey(event)"></textarea>
       <button type="button" class="mic" id="micBtn" aria-label="음성으로 입력" aria-pressed="false">
@@ -1070,7 +1137,7 @@ function getIphoneWebAppHtml(build = '') {
     </div>
   </div>
 
-  <div class="toast" id="toast"></div>
+  <div class="toast" id="toast" aria-live="polite" role="status" aria-atomic="true"></div>
 
   <!-- 화면 길게 누르기(Long Press) 클릭 종류 선택 & 복사·붙여넣기 팝오버 -->
   <div class="lp-backdrop" id="lpBackdrop" onpointerdown="closeLpMenu()"></div>
@@ -1092,7 +1159,7 @@ function getIphoneWebAppHtml(build = '') {
   </div>
 
   <div class="sheet-backdrop" onclick="closeNotifySheet()"></div>
-  <div class="sheet" id="notifySheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
+  <div class="sheet" id="notifySheet" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
     <div class="grabber"></div>
     <div id="sheetBody"></div>
   </div>
@@ -1110,11 +1177,11 @@ function getIphoneWebAppHtml(build = '') {
     function el(id) { return document.getElementById(id); }
 
     function setSeg(id, value) {
-      var buttons = el(id).querySelectorAll('button');
+      var buttons = el(id).querySelectorAll('button[data-v]');
       for (var i = 0; i < buttons.length; i++) {
         var selected = buttons[i].getAttribute('data-v') === String(value);
         buttons[i].classList.toggle('on', selected);
-        if (buttons[i].hasAttribute('aria-pressed')) buttons[i].setAttribute('aria-pressed', String(selected));
+        buttons[i].setAttribute('aria-pressed', String(selected));
       }
     }
 
@@ -1177,6 +1244,7 @@ function getIphoneWebAppHtml(build = '') {
       setSeg('screenSeg', m);
       setSeg('fsScreenSeg', m);
       var textMode = m === 'text';
+      el('fsBar').classList.toggle('reading', textMode);
       el('viewerWrap').classList.toggle('text-mode', textMode);
       el('screenToolbar').classList.toggle('text-mode', textMode);
       // 모니터 전체(화면 1·2)를 볼 때는 카톡·일반 창 입력이 바로 되도록 '클릭한 PC 창으로' 자동 전환
@@ -1189,8 +1257,7 @@ function getIphoneWebAppHtml(build = '') {
         return;
       }
       setZoom(100); // 모니터 전체가 한눈에 보이게
-      el('placeholder').classList.remove('hidden');
-      refreshScreen();
+      retryScreen();
     }
 
     // 채팅 보기를 쓸 수 없을 때. 고른 작업에 보내려던 글이 PC 창으로 가지 않게 입력 대상은 터미널로 둔다.
@@ -1199,14 +1266,16 @@ function getIphoneWebAppHtml(build = '') {
       setTarget('term');
     }
 
-    var tabletLayout = window.matchMedia('(min-width: 740px) and (min-height: 520px)');
+    var tabletLayout = window.matchMedia('(min-width: 740px), (min-width: 560px) and (orientation: landscape) and (max-height: 519px)');
+    var wideKeys = window.matchMedia('(min-width: 740px) and (min-height: 520px)');
 
-    function setMenuTab(tabName) {
+    function setMenuTab(tabName, reveal) {
       var tabs = el('mainMenuTabs').querySelectorAll('.menu-tab');
       for (var i = 0; i < tabs.length; i++) {
         var active = tabs[i].getAttribute('data-tab') === tabName;
         tabs[i].classList.toggle('on', active);
         tabs[i].setAttribute('aria-pressed', String(active));
+        tabs[i].setAttribute('aria-controls', 'pane-' + tabs[i].getAttribute('data-tab'));
       }
       var panes = ['cmd', 'key', 'agent', 'send', 'pc'];
       for (var j = 0; j < panes.length; j++) {
@@ -1215,6 +1284,7 @@ function getIphoneWebAppHtml(build = '') {
       }
       if (tabName === 'send' && window.openTransferTab) window.openTransferTab();
       if (tabletLayout.matches) el('toolsPanel').scrollTop = 0;
+      else if (reveal) scrollToRemoteTools(el('mainMenuTabs'));
     }
 
     // '보낼 곳'을 누르면 작업실 탭을 열어 다른 작업을 고를 수 있게 한다
@@ -1238,7 +1308,7 @@ function getIphoneWebAppHtml(build = '') {
     (function setupQuickKeys() {
       var button = el('quickKeysToggle');
       var keys = el('dockKeys');
-      function storageKey() { return 'remote.quickKeys.' + (tabletLayout.matches ? 'wide' : 'compact'); }
+      function storageKey() { return 'remote.quickKeys.' + (wideKeys.matches ? 'wide' : 'compact'); }
       function show(open) {
         keys.hidden = !open;
         button.setAttribute('aria-expanded', String(open));
@@ -1246,24 +1316,27 @@ function getIphoneWebAppHtml(build = '') {
       function restore() {
         var saved = null;
         try { saved = localStorage.getItem(storageKey()); } catch (e) {}
-        show(saved === null ? tabletLayout.matches : saved === 'true');
+        show(saved === null ? wideKeys.matches : saved === 'true');
       }
       button.onclick = function () {
         show(keys.hidden);
+        updateDockHeight();
         try { localStorage.setItem(storageKey(), String(!keys.hidden)); } catch (e) {}
       };
-      if (tabletLayout.addEventListener) tabletLayout.addEventListener('change', restore);
-      else tabletLayout.addListener(restore);
+      if (wideKeys.addEventListener) wideKeys.addEventListener('change', restore);
+      else wideKeys.addListener(restore);
       restore();
     })();
 
     // 하단 입력 막대 높이(입력창 줄 수에 따라 변함)만큼 본문·알림 위치를 띄운다
+    function updateDockHeight() {
+      document.documentElement.style.setProperty('--dock-h', el('dock').offsetHeight + 'px');
+    }
     (function trackDockHeight() {
       var dock = el('dock');
-      function apply() { document.documentElement.style.setProperty('--dock-h', dock.offsetHeight + 'px'); }
-      apply();
-      if (window.ResizeObserver) new ResizeObserver(apply).observe(dock);
-      else window.addEventListener('resize', apply);
+      updateDockHeight();
+      if (window.ResizeObserver) new ResizeObserver(updateDockHeight).observe(dock);
+      else window.addEventListener('resize', updateDockHeight);
       var viewport = window.visualViewport;
       if (!viewport) return;
       function placeAboveKeyboard() {
@@ -1299,20 +1372,23 @@ function getIphoneWebAppHtml(build = '') {
       wrap.innerHTML = '';
       var arr = getCustomCmds();
       arr.forEach(function (cmd, idx) {
-        var chip = document.createElement('button');
+        var chip = document.createElement('div');
         chip.className = 'custom-chip';
-        var txt = document.createElement('span');
+        var txt = document.createElement('button');
+        txt.type = 'button';
         txt.textContent = cmd;
-        var del = document.createElement('span');
+        var del = document.createElement('button');
+        del.type = 'button';
+        del.setAttribute('aria-label', cmd + ' 삭제');
         del.className = 'del';
         del.textContent = '×';
-        del.onclick = function (ev) {
-          ev.stopPropagation();
+        del.onclick = function () {
           var next = getCustomCmds().filter(function (_, i) { return i !== idx; });
           saveCustomCmds(next);
           renderCustomCmds();
+          showToast('명령어를 삭제했어요');
         };
-        chip.onclick = function () { sendQuickCmd(cmd, cmd + ' 전송'); };
+        txt.onclick = function () { sendQuickCmd(cmd, cmd + ' 전송'); };
         chip.appendChild(txt);
         chip.appendChild(del);
         wrap.appendChild(chip);
@@ -1327,7 +1403,7 @@ function getIphoneWebAppHtml(build = '') {
       if (arr.indexOf(val) === -1) {
         arr.push(val);
         saveCustomCmds(arr);
-      }
+      } else { showToast('이미 등록된 명령어예요'); return; }
       inp.value = '';
       renderCustomCmds();
       showToast('자주 쓰는 명령어에 추가됨');
@@ -1374,6 +1450,12 @@ function getIphoneWebAppHtml(build = '') {
     }
 
     function startPartialSelect() {
+      // 채팅에서는 마우스로 구간을 지정할 수 없다. 입력 대상은 바꾸지 않는다.
+      if (captureMode === 'text') {
+        var target = inputTarget;
+        setScreenMode(lastMonitor);
+        setTarget(target);
+      }
       setClickType('select');
       if (!tabletLayout.matches) scrollToRemoteTools(el('viewerWrap'));
       showToast('화면에 ①시작점과 ②끝점을 차례로 터치하세요');
@@ -1424,7 +1506,9 @@ function getIphoneWebAppHtml(build = '') {
     }
 
     document.addEventListener('keydown', function (e) {
-      if (e.key === 'Escape') closeLpMenu();
+      if (e.key !== 'Escape') return;
+      if (el('lpMenu').classList.contains('open')) closeLpMenu();
+      else if (fsOn) exitFullscreen();
     });
 
     function pickLpClick(t) {
@@ -1508,6 +1592,9 @@ function getIphoneWebAppHtml(build = '') {
 
     function setFsBarHidden(hidden) {
       document.body.classList.toggle('fs-bar-hidden', hidden);
+      if (fsOn && document.body.classList.contains('fs')) {
+        document.querySelector(hidden ? '.fs-reveal' : '#fsScreenSeg .on').focus({ preventScroll: true });
+      }
     }
 
     function enterFullscreen() {
@@ -1515,6 +1602,8 @@ function getIphoneWebAppHtml(build = '') {
       fsZoom = 'fit';
       setFsBarHidden(false);
       document.body.classList.add('fs');
+      setBackgroundInert('.nav, .screen-switch, #screenToolbar, #toolsPanel', true);
+      el('fsScreenSeg').querySelector('.on').focus({ preventScroll: true });
       applyZoom();
       // 아이패드·안드로이드처럼 지원하는 곳에서는 브라우저 주소창까지 숨긴다
       var root = document.documentElement;
@@ -1529,7 +1618,9 @@ function getIphoneWebAppHtml(build = '') {
       if (!fsOn) return;
       fsOn = false;
       document.body.classList.remove('fs', 'fs-bar-hidden');
-      el('viewerWrap').scrollTop = 0;
+      setBackgroundInert('.nav, .screen-switch, #screenToolbar, #toolsPanel', false);
+      el('screenToolbar').querySelector('.icon-btn').focus({ preventScroll: true });
+      if (captureMode !== 'text') el('viewerWrap').scrollTop = 0;
       applyZoom();
       var exit = document.exitFullscreen || document.webkitExitFullscreen;
       if ((document.fullscreenElement || document.webkitFullscreenElement) && exit) {
@@ -1548,10 +1639,11 @@ function getIphoneWebAppHtml(build = '') {
       inputTarget = t;
       setSeg('targetSeg', t);
       el('attachBtn').hidden = t !== 'term'; // PC 창에는 경로가 글자로만 들어가므로 에이전트에게 보낼 때만 쓴다
-      el('promptInput').placeholder = t === 'term' ? '메시지·명령어' : 'PC 창에 넣을 글';
+      el('promptInput').placeholder = t === 'term' ? '메시지' : 'PC 창에 입력';
       // PC 창으로 보낼 때는 '보낼 곳'이 작업이 아니라 마지막으로 누른 PC 창이다
       el('dockTarget').classList.toggle('pc-mode', t === 'pc');
-      if (t === 'pc') el('dockTargetText').textContent = '마지막으로 누른 PC 창';
+      if (t === 'pc') el('dockTarget').classList.remove('is-missing');
+      if (t === 'pc') el('dockTargetText').textContent = '마지막으로 누른 창';
       else if (window.AgentWorkspaceUI) AgentWorkspaceUI.refreshTarget();
     }
 
@@ -1833,6 +1925,22 @@ function getIphoneWebAppHtml(build = '') {
 
     // 캡처 도중 클릭하면 지금 받는 화면은 클릭 전 모습이다.
     // 그때 들어온 새로고침은 버리지 않고, 끝나자마자 한 번 더 찍어 클릭 결과를 바로 보여준다.
+    function retryScreen() {
+      el('placeholder').classList.remove('hidden', 'failed');
+      el('placeholderText').textContent = '화면 불러오는 중';
+      el('retryScreen').hidden = true;
+      refreshScreen();
+    }
+    function showScreenError(mode) {
+      if (mode !== captureMode) return;
+      shot.tag = '';
+      if (!el('placeholder').classList.contains('failed')) el('viewerWrap').scrollTo(0, 0);
+      var panel = el('placeholder');
+      panel.classList.add('failed');
+      panel.classList.remove('hidden');
+      el('placeholderText').textContent = '화면을 가져오지 못했어요';
+      el('retryScreen').hidden = false;
+    }
     var snapAgain = false;
     var shot = { mode: '', tag: '', url: '' }; // 지금 보이는 사진. 같으면 PC가 다시 보내지 않는다.
     async function refreshScreen() {
@@ -1854,17 +1962,20 @@ function getIphoneWebAppHtml(build = '') {
           } else if (data.blob) {
             var old = shot.url;
             shot = { mode: mode, tag: data.tag, url: URL.createObjectURL(data.blob) };
-            el('screenImg').onload = el('screenImg').onerror = function () { if (old) URL.revokeObjectURL(old); old = ''; };
+            el('screenImg').onload = el('screenImg').onerror = function (event) {
+              if (old) URL.revokeObjectURL(old);
+              old = '';
+              if (event.type === 'error') showScreenError(mode);
+            };
             el('screenImg').src = shot.url;
             el('placeholder').classList.add('hidden');
           } else {
-            shot.tag = '';
-            el('placeholderText').textContent = '화면을 가져오지 못했어요';
-            el('placeholder').classList.remove('hidden');
+            showScreenError(mode);
           }
         }
       } catch (e) {
         online = false;
+        showScreenError(mode);
       }
       busySnap = false;
       renderStatus();
@@ -2024,6 +2135,7 @@ function getIphoneWebAppHtml(build = '') {
     function markTextNew(on) {
       textState.hasNew = on;
       el('textBottomBtn').classList.toggle('has-new', on);
+      el('fsLatest').classList.toggle('has-new', on);
     }
 
     function scrollTextToBottom() {
@@ -2199,7 +2311,7 @@ function getIphoneWebAppHtml(build = '') {
     var pushKey = null;
 
     var SHEETS = {
-      loading: '<h2 id="sheetTitle">작업 알림</h2><p>확인 중…</p>',
+      loading: '<h2 id="sheetTitle">작업 알림</h2><p>확인 중…</p><button class="big-btn plain" onclick="closeNotifySheet()">닫기</button>',
       install: '<h2 id="sheetTitle">홈 화면에 추가하면 알림을 받아요</h2>' +
         '<p>아이폰은 홈 화면에 추가한 웹 앱에만 알림을 보낼 수 있어요.</p>' +
         '<ol class="steps"><li>사파리 아래쪽 공유 버튼을 누르세요</li><li>‘홈 화면에 추가’를 누르세요</li><li>홈 화면의 ‘원격 제어’로 열고 🔔을 다시 누르세요</li></ol>' +
@@ -2215,7 +2327,8 @@ function getIphoneWebAppHtml(build = '') {
         '<button class="big-btn plain" onclick="closeNotifySheet()">나중에</button>',
       on: '<h2 id="sheetTitle">알림 켜짐</h2><p>클로드·코덱스 작업이 끝나거나 승인이 필요하면 이 아이폰으로 알려 드려요.</p>' +
         '<button class="big-btn" onclick="testPush()">테스트 알림 보내기</button>' +
-        '<button class="big-btn destructive" onclick="disablePush()">알림 끄기</button>'
+        '<button class="big-btn destructive" onclick="disablePush()">알림 끄기</button>' +
+        '<button class="big-btn plain" onclick="closeNotifySheet()">닫기</button>'
     };
 
     function pushSupported() { return 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window; }
@@ -2243,16 +2356,46 @@ function getIphoneWebAppHtml(build = '') {
     }
 
     function setBell(on) { el('bellBtn').classList.toggle('on', on); }
-    function renderSheet(state) { el('sheetBody').innerHTML = SHEETS[state] || SHEETS.server; }
-
-    async function openNotifySheet() {
-      renderSheet('loading');
-      document.body.classList.add('sheet-open');
-      var s = await getPushState();
-      setBell(s === 'on');
-      renderSheet(s);
+    // 알림 요청이 늦게 끝나도 새 전원·삭제 확인창을 덮어쓰지 않는다.
+    var sheetVersion = 0, sheetOrigin = null;
+    function setBackgroundInert(selector, inert) {
+      document.querySelectorAll(selector).forEach(function (node) { node.inert = inert; });
     }
-    function closeNotifySheet() { document.body.classList.remove('sheet-open'); }
+    function showRemoteSheet(focus) {
+      if (!document.body.classList.contains('sheet-open')) sheetOrigin = document.activeElement;
+      document.body.classList.add('sheet-open');
+      setBackgroundInert('.nav, .remote-layout, .dock', true);
+      (focus || el('notifySheet')).focus({ preventScroll: true });
+      return ++sheetVersion;
+    }
+    function renderSheet(state, version) {
+      if (version !== sheetVersion) return;
+      el('sheetBody').innerHTML = SHEETS[state] || SHEETS.server;
+      el('notifySheet').focus({ preventScroll: true });
+    }
+    async function openNotifySheet() {
+      el('sheetBody').innerHTML = SHEETS.loading;
+      var version = showRemoteSheet();
+      var s = await getPushState().catch(function () { return 'server'; });
+      if (version !== sheetVersion) return;
+      setBell(s === 'on');
+      renderSheet(s, version);
+    }
+    function closeNotifySheet() {
+      ++sheetVersion;
+      document.body.classList.remove('sheet-open');
+      setBackgroundInert('.nav, .remote-layout, .dock', false);
+      if (sheetOrigin && sheetOrigin.isConnected) sheetOrigin.focus({ preventScroll: true });
+      sheetOrigin = null;
+    }
+    el('notifySheet').addEventListener('keydown', function (event) {
+      if (event.key === 'Escape') { event.preventDefault(); closeNotifySheet(); return; }
+      if (event.key !== 'Tab') return;
+      var buttons = this.querySelectorAll('button:not(:disabled)');
+      var first = buttons[0], last = buttons[buttons.length - 1];
+      if (event.shiftKey && (event.target === first || event.target === this)) { event.preventDefault(); last.focus(); }
+      else if (!event.shiftKey && event.target === last) { event.preventDefault(); first.focus(); }
+    });
 
     // ---- PC 창 닫기 · 전원 (되돌릴 수 없어 확인 시트를 한 번 거친다) ----
     var CONFIRMS = {
@@ -2279,7 +2422,7 @@ function getIphoneWebAppHtml(build = '') {
         '<h2 id="sheetTitle">' + c.title + '</h2><p>' + c.body + '</p>' +
         '<button class="big-btn' + c.cls + '" onclick="runPcCommand(\\'' + kind + '\\')">' + c.ok + '</button>' +
         '<button class="big-btn plain" onclick="closeNotifySheet()">취소</button>';
-      document.body.classList.add('sheet-open');
+      showRemoteSheet(el('sheetBody').lastElementChild);
     }
 
     async function runPcCommand(kind) {
@@ -2328,9 +2471,10 @@ function getIphoneWebAppHtml(build = '') {
     }
 
     async function enablePush() {
+      var version = sheetVersion;
       // 권한 요청은 버튼을 누른 직후 바로 해야 iOS가 허용 창을 띄운다
       var perm = await Notification.requestPermission();
-      if (perm !== 'granted') { renderSheet(perm === 'denied' ? 'denied' : 'off'); return; }
+      if (perm !== 'granted') { renderSheet(perm === 'denied' ? 'denied' : 'off', version); return; }
       try {
         if (!swReg) swReg = await navigator.serviceWorker.register('/sw.js');
         await navigator.serviceWorker.ready;
@@ -2343,7 +2487,7 @@ function getIphoneWebAppHtml(build = '') {
         });
         if (!r.ok) throw new Error('subscribe');
         setBell(true);
-        renderSheet('on');
+        renderSheet('on', version);
         showToast('알림을 켰어요');
       } catch (e) {
         showToast('알림을 켜지 못했어요');
@@ -2351,6 +2495,7 @@ function getIphoneWebAppHtml(build = '') {
     }
 
     async function disablePush() {
+      var version = sheetVersion;
       try {
         var sub = swReg && await swReg.pushManager.getSubscription();
         if (sub) {
@@ -2363,7 +2508,7 @@ function getIphoneWebAppHtml(build = '') {
         }
       } catch (e) {}
       setBell(false);
-      renderSheet('off');
+      renderSheet('off', version);
       showToast('알림을 껐어요');
     }
 

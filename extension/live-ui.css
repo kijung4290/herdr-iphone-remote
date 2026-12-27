@@ -23,7 +23,8 @@
 .live-bar[hidden] { display: none; }
 .live-bar button { flex: none; min-width: 46px; min-height: 44px; padding: 0 13px; border-radius: 10px; background: #353840; color: #f2f3f5; font-size: 14px; font-weight: 600; white-space: nowrap; }
 #liveMainBar button { padding: 0 10px; }
-.live-bar button[aria-pressed="true"] { background: #2f7de1; color: #fff; }
+#liveKeys:focus { box-shadow: inset 0 0 0 2px #9bc2ff; }
+.live-bar button[aria-pressed="true"] { background: #1756ca; color: #fff; }
 .live-bar button.exit { margin-left: auto; background: #5a2a2d; }
 .live-bar button[hidden] { display: none; }
 /* 치는 글이 바로 보이는 줄. 숨길 때도 display는 남겨야 아이폰이 키보드를 띄워 준다. 글자가 16px보다 작으면 사파리가 확대한다. */
@@ -42,13 +43,13 @@
 #liveRing.hold.low::after { bottom: auto; top: 58px; }
 @keyframes live-tap { from { opacity: 1; transform: scale(0.5); } to { opacity: 0; transform: scale(1.2); } }
 @media (prefers-reduced-motion: reduce) { #liveRing.tap { animation-duration: 0.01s; } }
-.live-open-btn { width: 100%; min-height: 46px; margin-top: 8px; border-radius: 12px; background: var(--accent-fill); color: var(--blue); box-shadow: inset 0 0 0 1px var(--accent-stroke); font-size: 15px; font-weight: 650; }
+.live-open-btn { display: flex; align-items: center; justify-content: center; gap: 5px; padding-inline: 10px; min-height: 44px; border-radius: 10px; background: var(--accent-fill); color: var(--blue); box-shadow: inset 0 0 0 1px var(--accent-stroke); font-size: 13px; font-weight: 650; white-space: nowrap; }
 /* 단추가 많아 옆으로 밀려도 나가기는 늘 보이게 */
 .live-bar button.exit { position: sticky; right: 0; box-shadow: -10px 0 10px #202227; }
 /* 복사 기록 고르기 */
 .clip-picker { position: absolute; left: 8px; right: 8px; bottom: 8px; max-width: 520px; max-height: min(70%, 420px); margin: 0 auto; display: flex; flex-direction: column; border-radius: 14px; background: #2a2d33; box-shadow: 0 8px 30px rgba(0, 0, 0, 0.5); overflow: hidden; }
 .clip-pick-head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 6px 6px 14px; font-size: 14px; }
-.clip-pick-close { min-width: 56px; min-height: 40px; border-radius: 10px; background: #353840; color: #f2f3f5; font-size: 14px; font-weight: 600; }
+.clip-pick-close { min-width: 56px; min-height: 44px; border-radius: 10px; background: #353840; color: #f2f3f5; font-size: 14px; font-weight: 600; }
 .clip-pick-list { overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; padding: 0 8px 8px; }
 .clip-pick-list p { margin: 10px 6px 14px; font-size: 14px; line-height: 1.5; color: #b9bec8; }
 .clip-pick { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; width: 100%; margin-top: 6px; padding: 11px 12px; border-radius: 10px; background: #353840; color: #f2f3f5; font-size: 14.5px; line-height: 1.45; text-align: left; overflow-wrap: anywhere; touch-action: pan-y; }

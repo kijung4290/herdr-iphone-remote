@@ -1,5 +1,5 @@
 /* 왼쪽 선으로 에이전트를 구별하고, 파란 바탕으로 입력 대상을 표시한다. */
-.field textarea#promptInput { flex: 1; min-width: 0; border: 0; outline: none; background: none; color: var(--label); font: inherit; font-size: 16px; line-height: 1.45; padding: 8px 0; resize: none; max-height: 144px; }
+.field textarea#promptInput { min-height: 44px; flex: 1; min-width: 0; border: 0; outline: none; background: none; color: var(--label); font: inherit; font-size: 16px; line-height: 1.45; padding: 8px 0; resize: none; max-height: 144px; }
 .field textarea#promptInput::placeholder { color: var(--label-3); white-space: nowrap; }
 #workspaceRoot { margin: 12px 12px 14px; padding: 16px; border: 1px solid var(--sep); border-radius: 14px; background: var(--grouped); box-shadow: inset 0 1px 0 var(--edge-light), var(--shadow); }
 .ws-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
@@ -16,9 +16,9 @@
 .ws-recent { display: block; width: 100%; text-align: left; padding: 11px 12px; border: 1px solid var(--sep); border-radius: 10px; background: var(--field-bg); color: inherit; font: inherit; cursor: pointer; }
 .ws-recent strong { display: block; font-size: 15px; margin: 5px 0 3px; overflow-wrap: anywhere; }
 .ws-recent-preview { font-size: 12px; line-height: 1.45; color: var(--label-2); margin-bottom: 4px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
-.ws-tasks { display: grid; grid-template-columns: repeat(auto-fit, minmax(235px, 1fr)); gap: 10px; max-height: 276px; overflow-y: auto; overscroll-behavior: contain; padding: 2px; }
+.ws-tasks { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(235px, 100%), 1fr)); gap: 10px; max-height: 276px; overflow-y: auto; overscroll-behavior: contain; padding: 2px; }
 .ws-task { border: 1px solid var(--sep); border-left: 3px solid var(--agent-color); border-radius: 10px; background: var(--field-bg); overflow: hidden; min-width: 0; }
-.ws-task.is-selected { border-color: var(--accent-stroke); border-left-color: var(--agent-color); background: var(--accent-fill); }
+.ws-task.is-selected { border-color: var(--blue); background: var(--accent-fill); }
 .ws-task-main { width: 100%; display: block; text-align: left; padding: 11px 12px 8px; color: inherit; cursor: pointer; border: 0; background: none; font: inherit; }
 .ws-task-main:focus-visible { outline-offset: -3px; }
 .ws-task-main strong { display: block; font-size: 15px; margin: 5px 0; overflow-wrap: anywhere; }
@@ -28,7 +28,7 @@
 .ws-state-waiting { color: var(--orange); }
 .ws-state-done { color: var(--green); }
 .ws-folder { display: block; font: 10px/1.5 ui-monospace, "Cascadia Mono", monospace; color: var(--label-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ws-task-note { margin: 0 12px 4px; color: var(--label-2); font-size: 12px; line-height: 1.45; }
+.ws-task-note { overflow-wrap: anywhere; margin: 0 12px 4px; color: var(--label-2); font-size: 12px; line-height: 1.45; }
 .ws-task-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 0 12px; padding: 0 10px; }
 .ws-close-name { margin: 0 0 10px; font-size: 16px; font-weight: 650; overflow-wrap: anywhere; }
 .ws-close-warn { margin: 0 0 10px; color: var(--red); font-size: 14px; font-weight: 600; line-height: 1.45; }
@@ -48,7 +48,7 @@
 .ws-dialog { width: min(92vw, 500px); max-height: 86dvh; margin: auto; padding: 22px; border: 1px solid var(--sep); border-radius: 16px; background: var(--grouped); color: var(--label); box-shadow: inset 0 1px 0 var(--edge-light), var(--dialog-shadow); overflow-y: auto; }
 .ws-dialog::backdrop { background: rgba(18, 22, 31, 0.45); -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); }
 .ws-dialog form { display: block; }
-.ws-dismiss { font-size: 28px; line-height: 1; color: var(--label-2); background: transparent; border: 0; min-height: 40px; min-width: 40px; cursor: pointer; }
+.ws-dismiss { font-size: 28px; line-height: 1; color: var(--label-2); background: transparent; border: 0; min-height: 44px; min-width: 44px; cursor: pointer; }
 .ws-field { display: flex; flex-direction: column; gap: 7px; font-size: 13px; margin-bottom: 16px; }
 .ws-field input, .ws-field select, .ws-field textarea { display: block; width: 100%; border: 1px solid var(--sep); border-radius: 9px; background: var(--field-bg); color: var(--label); padding: 12px; font: inherit; font-size: 16px; min-height: 45px; box-sizing: border-box; }
 .ws-field input::placeholder, .ws-field textarea::placeholder { color: var(--label-3); }
