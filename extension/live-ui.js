@@ -219,6 +219,7 @@
   function resize() {
     if (!opened) return;
     const vv = window.visualViewport;
+    root.classList.toggle('short', (vv ? vv.height : window.innerHeight) < 310);
     if (vv) { root.style.height = vv.height + 'px'; root.style.transform = 'translateY(' + vv.offsetTop + 'px)'; }
     if (root.classList.contains('typing')) showTypingSpot(); else layout();
   }
@@ -228,7 +229,10 @@
   // ---------- 눌러 둔 보조 키 (Ctrl·Alt·Shift) ----------
   const mods = new Set();
   function toggleMod(code) { if (mods.has(code)) mods.delete(code); else mods.add(code); showMods(); }
-  function showMods() { root.querySelectorAll('[data-mod]').forEach(b => b.setAttribute('aria-pressed', String(mods.has(b.dataset.mod)))); }
+  function showMods() {
+    root.querySelectorAll('[data-mod]').forEach(b => b.setAttribute('aria-pressed', String(mods.has(b.dataset.mod))));
+    root.classList.toggle('has-mod', mods.size > 0);
+  }
   function withMods(run) {
     const used = Array.from(mods);
     used.forEach(c => send(['k', c, 1]));
@@ -588,37 +592,93 @@
     $(bar).appendChild(b);
     return b;
   }
-  const key = (text, code, label) => addButton('liveKeyBar', text, () => { flush(); tap(code); resetKeys(); }, { label });
-  const chord = (text, codes) => addButton('liveKeyBar', text, () => { flush(); combo(codes); resetKeys(); });
+  // 키보드를 내리지 않고 종류를 누르거나 좌우로 밀어 특수 키 묶음을 바꾼다.
+  const keyBar = $('liveKeyBar');
+  const keyNav = document.createElement('div'), keyPages = document.createElement('div');
+  keyNav.id = 'liveKeyNav';
+  keyNav.setAttribute('role', 'group');
+  keyNav.setAttribute('aria-label', '특수 키 종류');
+  keyPages.id = 'liveKeyPages';
+  keyBar.append(keyNav, keyPages);
+  const pages = [];
+  let bank, activeBank = 0;
+  function showBank(index) {
+    const group = pages[index];
+    if (!group) return;
+    keyPages.scrollLeft = group.offsetLeft;
+    markBank(index);
+  }
+  function markBank(index) {
+    activeBank = index;
+    Array.from(keyNav.children).forEach((el, i) => el.setAttribute('aria-pressed', String(i === index)));
+  }
+  function startBank(title, columns) {
+    const index = pages.length;
+    const group = document.createElement('div');
+    bank = 'liveKeyGroup' + index;
+    group.id = bank;
+    group.className = 'live-key-group';
+    group.style.setProperty('--cols', columns);
+    group.setAttribute('role', 'group');
+    group.setAttribute('aria-label', title + ' 키');
+    keyPages.appendChild(group);
+    pages.push(group);
+    addButton(keyNav.id, title, () => showBank(index)).setAttribute('aria-controls', bank);
+  }
+  keyPages.addEventListener('scroll', () => {
+    if (keyPages.clientWidth && !root.classList.contains('short')) {
+      markBank(clamp(Math.round(keyPages.scrollLeft / keyPages.clientWidth), 0, pages.length - 1));
+    }
+  }, { passive: true });
+  const key = (text, code, label) => addButton(bank, text, () => { flush(); tap(code); resetKeys(); }, { label });
+  const chord = (text, codes) => addButton(bank, text, () => {
+    flush();
+    // 미리 지정한 조합을 쓰면 이전에 눌러 둔 Ctrl 등이 다음 키에 남지 않게 한다.
+    mods.clear(); showMods();
+    combo(codes); resetKeys();
+  });
+  startBank('기본', 5);
   key('Esc', 'Escape'); key('Tab', 'Tab');
-  addButton('liveKeyBar', 'Ctrl', () => toggleMod('ControlLeft'), { mod: 'ControlLeft' });
-  addButton('liveKeyBar', 'Alt', () => toggleMod('AltLeft'), { mod: 'AltLeft' });
-  addButton('liveKeyBar', 'Shift', () => toggleMod('ShiftLeft'), { mod: 'ShiftLeft' });
-  key('한/영', 'Lang1'); key('⌫', 'Backspace', '지우기'); key('⏎', 'Enter', 'Enter');
-  key('←', 'ArrowLeft', '왼쪽'); key('↑', 'ArrowUp', '위'); key('↓', 'ArrowDown', '아래'); key('→', 'ArrowRight', '오른쪽');
-  key('Del', 'Delete'); key('Home', 'Home'); key('End', 'End'); key('⊞', 'MetaLeft', 'Windows 키');
+  addButton(bank, 'Ctrl', () => toggleMod('ControlLeft'), { mod: 'ControlLeft' });
+  addButton(bank, 'Alt', () => toggleMod('AltLeft'), { mod: 'AltLeft' });
+  addButton(bank, 'Shift', () => toggleMod('ShiftLeft'), { mod: 'ShiftLeft' });
+  key('←', 'ArrowLeft', '왼쪽'); key('↑', 'ArrowUp', '위'); key('↓', 'ArrowDown', '아래'); key('→', 'ArrowRight', '오른쪽'); key('⏎', 'Enter', 'Enter');
+  startBank('이동', 5);
+  key('Home', 'Home'); key('End', 'End'); key('PgUp', 'PageUp'); key('PgDn', 'PageDown'); key('Del', 'Delete');
+  key('한/영', 'Lang1'); key('공백', 'Space'); chord('⇧ Tab', ['ShiftLeft','Tab']); key('⌫', 'Backspace', '지우기'); key('⏎', 'Enter', 'Enter');
+  startBank('복사', 3);
   const clip = !!(navigator.clipboard && navigator.clipboard.readText);
-  if (clip) { addButton('liveKeyBar', '복사 → 폰', copyToPhone, { native: true }); addButton('liveKeyBar', '폰 글 넣기', pasteFromPhone, { native: true }); }
-  else chord('복사', ['ControlLeft', 'KeyC']);
-  addButton('liveKeyBar', '📋 기록', () => ClipUI.toggle(stage, async item => {
+  if (clip) {
+    addButton(bank, '복사 → 폰', copyToPhone, { native: true });
+    addButton(bank, '폰 글 넣기', pasteFromPhone, { native: true });
+  } else chord('복사', ['ControlLeft', 'KeyC']);
+  addButton(bank, '복사 기록', () => ClipUI.toggle(stage, async item => {
     flush();
     try { await ClipUI.use(item.id); combo(['ControlLeft', 'KeyV']); resetKeys(); } catch (e) { notice(e.message, 3500); }
   }), { id: 'liveClips' });
-  chord('PC 붙여넣기', ['ControlLeft', 'KeyV']); chord('되돌리기', ['ControlLeft', 'KeyZ']);
-  chord('창 전환', ['AltLeft', 'Tab']); chord('탭 닫기', ['ControlLeft', 'KeyW']); chord('바탕화면', ['MetaLeft', 'KeyD']); chord('작업 관리자', ['ControlLeft', 'ShiftLeft', 'Escape']);
+  chord('PC 붙여넣기', ['ControlLeft', 'KeyV']); chord('전체 선택', ['ControlLeft','KeyA']); chord('되돌리기', ['ControlLeft', 'KeyZ']);
+  startBank('창', 3);
+  key('Win', 'MetaLeft', 'Windows 키'); chord('창 전환', ['AltLeft', 'Tab']); chord('바탕화면', ['MetaLeft', 'KeyD']);
+  chord('새 탭', ['ControlLeft','KeyT']); chord('탭 닫기', ['ControlLeft', 'KeyW']); chord('작업 관리자', ['ControlLeft', 'ShiftLeft', 'Escape']);
+  startBank('F키', 6);
+  for (let i = 1; i <= 12; i++) key('F' + i, 'F' + i);
+  markBank(0);
+  function toggleKeyBar(open) {
+    keyBar.hidden = !open;
+    $('liveMore').setAttribute('aria-pressed', String(open));
+    if (open) showBank(activeBank);
+    else { mods.clear(); showMods(); }
+    layout();
+  }
 
   addButton('liveMainBar', '⌨️', () => {
     if (document.activeElement === keysBox) { keysBox.blur(); return; }
     resetKeys();
     keysBox.focus({ preventScroll: true });
-    $('liveKeyBar').hidden = false;
-    $('liveMore').setAttribute('aria-pressed', 'true');
+    toggleKeyBar(true);
   }, { id: 'liveType', native: true, label: '키보드' }).setAttribute('aria-pressed', 'false');
   addButton('liveMainBar', '특수 키', () => {
-    const bar = $('liveKeyBar');
-    bar.hidden = !bar.hidden;
-    $('liveMore').setAttribute('aria-pressed', String(!bar.hidden));
-    layout();
+    toggleKeyBar(keyBar.hidden);
   }, { id: 'liveMore' }).setAttribute('aria-pressed', 'false');
   addButton('liveMainBar', '', () => {
     pad = !pad;
@@ -660,6 +720,7 @@
     window.liveControlOpen = true; // 기존 사진 방식 새로고침을 쉬게 한다
     screen = window.captureMode === 'mon2' ? 1 : 0;
     root.hidden = false;
+    showBank(0);
     document.documentElement.style.overflow = 'hidden';
     retry = 0;
     showBarred('');

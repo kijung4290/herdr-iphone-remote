@@ -496,19 +496,53 @@ function getIphoneWebAppHtml(build = '') {
     .clip-btn:active { opacity: 1; transform: scale(0.95); background: var(--thumb); }
 
     /* 키 패드 */
-    .keys { display: flex; flex-direction: column; gap: 8px; }
-    .keyrow { display: grid; gap: 8px; }
-    .keyrow.c4 { grid-template-columns: repeat(4, 1fr); }
-    .keyrow.c5 { grid-template-columns: repeat(5, 1fr); gap: 5px; }
-    .key {
-      height: 52px; border-radius: 10px; background: var(--fill);
-      display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
-      font-size: 17px; font-weight: 500;
+    .key-head, .key-dialog header, .key-dialog footer { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+    #pane-key section:first-child h2 { color: var(--blue); }
+    .key-head { margin: 7px 0 4px; padding-left: 4px; }
+    .key-head h2, .key-dialog h2 { color: var(--label); font-size: 16px; font-weight: 700; }
+    .key-head button, .key-dialog button:not(.key) { min-width: 44px; min-height: 44px; padding: 0 9px; color: var(--blue); border-radius: 10px; font-size: 13px; font-weight: 650; }
+    .key-head button { background: var(--accent-fill); }
+    .keys {
+      display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px;
     }
-    .key small { font-size: 11px; font-weight: 400; color: var(--label-2); }
-    .key.tint { color: var(--green); }
-    .key.danger { color: var(--red); }
-    .key:active { opacity: 1; transform: scale(0.94); background: var(--thumb); }
+    .card.keys { padding: 8px; }
+    .key {
+      position: relative; min-height: 54px; border-radius: 10px; background: var(--fill);
+      display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+      font-size: 15px; font-weight: 650; font-variant-numeric: tabular-nums;
+    }
+    .key small { font-size: 10.5px; font-weight: 500; color: var(--label-2); }
+    .key.tint, .dock-key.tint { color: var(--green); }
+    .key.danger, .dock-key.danger { color: var(--red); }
+    :is(.key,.dock-key)[data-key="enter"] { color: var(--blue); background: var(--accent-fill); box-shadow: inset 0 0 0 1px var(--accent-stroke); }
+    :is(.key,.dock-key):is([data-key="left"],[data-key="right"],[data-key="up"],[data-key="down"]) { color: var(--blue); font-size: 19px; line-height: 1; }
+    .key:active, .dock-key:active { opacity: 1; transform: scale(0.94); background: var(--accent-fill); }
+    #termKeys .key:last-child { grid-column: span 2; }
+    .key-dialog {
+      width: min(96vw, 490px); max-width: none; max-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 20px);
+      margin: auto; padding: 10px; background: var(--grouped); color: var(--label); border: 1px solid var(--sep);
+      border-radius: 16px; box-shadow: var(--dialog-shadow);
+    }
+    .key-dialog[open] { display: flex; flex-direction: column; gap: 6px; }
+    .key-dialog::backdrop { background: rgba(10, 17, 34, .52); }
+    .key-dialog header, .key-dialog footer { flex: none; }
+    .key-dialog header { padding-left: 4px; }
+    #keyCount { margin-right: auto; color: var(--blue); font-size: 13px; font-weight: 650; }
+    #keyHint { flex: none; padding: 0 5px 4px; line-height: 1.5; color: var(--label-2); font-size: 12px; word-break: keep-all; }
+    #keySelection { min-height: 0; padding: 4px; overflow: auto; overscroll-behavior: contain; }
+    #keySelection .key { padding-top: 7px; min-height: 60px; color: var(--label); box-shadow: none; background: var(--fill); }
+    #keySelection .key[aria-pressed="true"] { background: var(--accent-fill); color: var(--blue); box-shadow: inset 0 0 0 1.5px var(--blue); }
+    #keySelection .key[data-order]::after {
+      content: attr(data-order); position: absolute; top: 1px; right: 2px; font-size: 10px; font-weight: 700;
+      display: grid; place-items: center; width: 16px; height: 16px; border-radius: 50%; color: #fff; background: var(--action-bg);
+    }
+    .key-dialog footer { border-top: 1px solid var(--sep); padding-top: 6px; }
+    .key-dialog #keySave { min-width: 76px; padding: 0 16px; color: white; background: var(--action); margin-left: auto; }
+    #keySave:disabled { opacity: .5; }
+    @media (orientation: landscape) and (max-height: 519px) {
+      .key-dialog { width: min(94vw, 780px); padding: 6px 10px; gap: 2px; }
+      #keySelection { grid-template-columns: repeat(auto-fit, minmax(76px, 1fr)); }
+    }
 
     /* AI 에이전트 목록 (설정 앱 스타일) */
     .list { background: var(--grouped); border-radius: 12px; overflow: hidden; }
@@ -610,16 +644,13 @@ function getIphoneWebAppHtml(build = '') {
     .dock-target.is-missing { color: var(--orange); }
     .dock .segmented { flex: none; }
     .dock .segmented button { min-height: 44px; padding: 6px 10px; font-size: 13px; }
-    .dock-keys { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 5px; }
+    .dock-keys { display: grid; grid-template-columns: repeat(min(5, var(--key-count, 5)), minmax(0, 1fr)); gap: 5px; }
     .dock-keys[hidden] { display: none; }
     .dock-key {
-      height: 44px; border-radius: 9px; background: var(--fill);
-      font-size: 14px; font-weight: 600; display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1.1;
+      min-width: 0; height: 44px; gap: 2px; border-radius: 9px; background: var(--fill);
+      font-size: 13px; font-weight: 600; display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1.1;
     }
-    .dock-key small { font-size: 9.5px; font-weight: 500; color: var(--label-2); }
-    .dock-key.tint { color: var(--green); }
-    .dock-key.danger { color: var(--red); }
-    .dock-key:active { opacity: 1; transform: scale(0.94); background: var(--thumb); }
+    .dock-key small { font-size: 10px; letter-spacing: -.03em; line-height: 1.3; font-weight: 500; color: var(--label-2); white-space: nowrap; }
     .dock .field { gap: 2px; padding-left: 4px; min-width: 0; flex: 1; background: var(--field-bg); box-shadow: inset 0 0 0 1px var(--sep); }
     .dock .field:has(.attach[hidden]) { padding-left: 12px; }
     .dock-target:not(.pc-mode):not(.is-missing) { background: var(--accent-fill); color: var(--blue); }
@@ -707,15 +738,15 @@ function getIphoneWebAppHtml(build = '') {
         min-height: 110px; max-height: max(110px, calc(100dvh - var(--dock-h, 120px) - 322px - env(safe-area-inset-top)));
       }
     }
-    @media (max-height: 599px) and (max-width: 739px), (orientation: landscape) and (max-height: 519px) {
-      .dock-keys { grid-template-columns: repeat(12, minmax(44px, 1fr)); overflow-x: auto; }
-    }
     @media (min-width: 560px) and (max-height: 519px) and (orientation: landscape) {
       .remote-layout { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(298px, 1fr); gap: 12px; padding-block: 6px; align-items: start; }
       .stack { min-width: 0; margin-top: 0; gap: 4px; }
       .tools-panel { max-height: max(150px, calc(100dvh - var(--dock-h, 120px) - 73px - env(safe-area-inset-top))); overflow: auto; overscroll-behavior: contain; scroll-padding-top: 66px; }
       .menu-tabs { position: sticky; top: 0; z-index: 2; margin-top: 0; }
       #workspaceAgents, #mainMenuTabs { scroll-margin-top: 4px; }
+      .dock-context { display: contents; }
+      .dock-keys { grid-column: 1 / -1; grid-row: 1; grid-template-columns: repeat(var(--key-count, 5), minmax(0, 1fr)); }
+      .voice-bar { grid-row: 2; }
       body:not(.fs) .dock { grid-template-columns: minmax(250px, 4fr) minmax(0, 5fr); align-items: center; }
       body:not(.fs) .viewer { width: 100%; margin: 0; min-height: 94px; max-height: max(94px, calc(100dvh - var(--dock-h, 120px) - 228px)); }
       body:not(.fs) .viewer.text-mode { height: max(78px, calc(100dvh - var(--dock-h, 120px) - 172px)); min-height: 78px; max-height: none; }
@@ -937,43 +968,20 @@ function getIphoneWebAppHtml(build = '') {
 
   <!-- 탭 2: 키패드 -->
   <section class="tab-pane" id="pane-key">
-    <div class="group-title">키패드 · 클립보드 · 스크롤</div>
-    <div class="card keys">
-      <div class="keyrow c4">
-        <button class="key" onclick="doSelectAll()">⌃A<small>전체선택</small></button>
-        <button class="key" onclick="doPcCopy()">⌃C<small>복사→폰</small></button>
-        <button class="key" onclick="pcKey('^x');showToast('잘라내기 (Ctrl+X)')">⌃X<small>잘라내기</small></button>
-        <button class="key tint" onclick="doPcPaste(false)">⌃V<small>붙여넣기</small></button>
+    <section id="termPad">
+      <div class="key-head">
+        <h2 id="termKeysTitle">선택한 터미널</h2>
+        <button type="button" id="editTermKeys" aria-label="터미널 빠른 키 편집" aria-haspopup="dialog" onclick="editQuickKeys('term')">빠른 키 편집</button>
       </div>
-      <div class="keyrow c4">
-        <button class="key tint" onclick="sendKey('yes', '예 (y + Enter)')">예<small>y ⏎</small></button>
-        <button class="key" onclick="sendKey('enter')">⏎<small>Enter</small></button>
-        <button class="key" onclick="pcKey('{BACKSPACE}')">⌫<small>지우기</small></button>
-        <button class="key danger" onclick="sendKey('ctrlc', '중단 (Ctrl+C)')">⌃C<small>중단</small></button>
+      <div class="card keys" id="termKeys" role="group" aria-labelledby="termKeysTitle"></div>
+    </section>
+    <section id="pcPad">
+      <div class="key-head">
+        <h2 id="pcKeysTitle">마지막으로 누른 PC 창</h2>
+        <button type="button" id="editPcKeys" aria-label="PC 창 빠른 키 편집" aria-haspopup="dialog" onclick="editQuickKeys('pc')">빠른 키 편집</button>
       </div>
-      <div class="keyrow c5">
-        <button class="key" onclick="sendKey('left')" aria-label="왼쪽">←</button>
-        <button class="key" onclick="sendKey('up')" aria-label="위">↑</button>
-        <button class="key" onclick="sendKey('down')" aria-label="아래">↓</button>
-        <button class="key" onclick="sendKey('right')" aria-label="오른쪽">→</button>
-        <button class="key" onclick="sendKey('esc')">esc<small>취소</small></button>
-      </div>
-      <div class="keyrow c4">
-        <button class="key" onclick="sendKey('shiftleft', 'Shift+←')" aria-label="Shift 왼쪽">⇧←<small>Shift</small></button>
-        <button class="key" onclick="sendKey('shiftright', 'Shift+→')" aria-label="Shift 오른쪽">⇧→<small>Shift</small></button>
-        <button class="key" onclick="sendKey('tab')">⇥<small>Tab</small></button>
-        <button class="key" onclick="sendKey('shifttab', 'Shift+Tab')">⇧⇥<small>모드 전환</small></button>
-      </div>
-      <div class="keyrow c4">
-        <button class="key" onclick="scrollTerm('upPage')">⇞<small>터미널 위</small></button>
-        <button class="key" onclick="scrollTerm('downPage')">⇟<small>터미널 아래</small></button>
-        <button class="key" onclick="mouseWheel('up')">▴<small>휠 위</small></button>
-        <button class="key" onclick="mouseWheel('down')">▾<small>휠 아래</small></button>
-      </div>
-      <div class="keyrow c4" style="grid-template-columns: 1fr;">
-        <button class="key" onclick="winKey('showdesktop', '모든 창 최소화 / 복원 (Win+D)')">⊞<small>모든 창 최소화 · 다시 누르면 복원</small></button>
-      </div>
-    </div>
+      <div class="card keys" id="pcKeys" role="group" aria-labelledby="pcKeysTitle"></div>
+    </section>
   </section>
 
   <!-- 탭: 옮기기 (동작은 transfer-ui.js) -->
@@ -1085,6 +1093,21 @@ function getIphoneWebAppHtml(build = '') {
   </div>
   </main>
 
+  <dialog class="key-dialog" id="keyDialog" aria-labelledby="keyTitle" aria-describedby="keyHint">
+    <header>
+      <h2 id="keyTitle">빠른 키</h2>
+      <span id="keyCount" role="status"></span>
+      <button type="button" id="keyCancel" autofocus>취소</button>
+    </header>
+    <p id="keyHint" role="status"></p>
+    <div class="keys" id="keySelection" role="group" aria-label="빠른 키로 쓸 버튼 선택"></div>
+    <footer>
+      <button type="button" id="keyReset">기본값</button>
+      <button type="button" id="keyClear">모두 해제</button>
+      <button type="button" id="keySave">저장</button>
+    </footer>
+  </dialog>
+
   <!-- 하단 고정 입력 막대: 입력 대상 · 자주 누르는 키 · 입력창 -->
   <div class="dock" id="dock">
     <div class="dock-context">
@@ -1095,20 +1118,7 @@ function getIphoneWebAppHtml(build = '') {
         <button data-v="pc" onclick="setTarget('pc')">PC 창</button>
       </div>
     </div>
-    <div class="dock-keys" id="dockKeys" role="group" aria-label="터미널 빠른 키" hidden>
-      <button class="dock-key" onclick="sendKey('enter')">⏎<small>Enter</small></button>
-      <button class="dock-key tint" onclick="sendKey('yes', '예 (y + Enter)')">예<small>y ⏎</small></button>
-      <button class="dock-key" onclick="sendKey('up')" aria-label="위">↑<small>위</small></button>
-      <button class="dock-key" onclick="sendKey('down')" aria-label="아래">↓<small>아래</small></button>
-      <button class="dock-key danger" onclick="sendKey('ctrlc', '중단 (Ctrl+C)')">⌃C<small>중단</small></button>
-      <button class="dock-key" onclick="mouseWheel('up')" aria-label="마우스 휠 위">▲<small>휠 위</small></button>
-      <button class="dock-key" onclick="sendKey('left')" aria-label="왼쪽">←<small>왼쪽</small></button>
-      <button class="dock-key" onclick="sendKey('right')" aria-label="오른쪽">→<small>오른쪽</small></button>
-      <button class="dock-key" onclick="sendKey('shiftleft', 'Shift+←')" aria-label="Shift 왼쪽">⇧←<small>Shift</small></button>
-      <button class="dock-key" onclick="sendKey('shifttab', 'Shift+Tab')" aria-label="Shift Tab">⇧⇥<small>모드</small></button>
-      <button class="dock-key" onclick="sendKey('esc')">esc<small>취소</small></button>
-      <button class="dock-key" onclick="mouseWheel('down')" aria-label="마우스 휠 아래">▼<small>휠 아래</small></button>
-    </div>
+    <div class="dock-keys" id="dockKeys" role="group" aria-label="터미널 빠른 키" hidden></div>
     </div>
     <div class="voice-bar" id="voiceBar" hidden>
       <span id="voiceText" role="status"></span>
@@ -1303,6 +1313,139 @@ function getIphoneWebAppHtml(build = '') {
         node.scrollIntoView({ behavior: behavior, block: 'start' });
       }
     }
+
+    // 키패드와 하단 빠른 키는 같은 목록을 쓴다. 브라우저에는 선택한 키의 이름과 순서만 남긴다.
+    var keySets = {
+      term: [
+        ['enter', 'Enter', '실행'], ['tab', 'Tab', '탭'], ['shifttab', '⇧ Tab', '모드 전환'], ['esc', 'Esc', '취소'],
+        ['left', '←', '왼쪽'], ['up', '↑', '위'], ['down', '↓', '아래'], ['right', '→', '오른쪽'],
+        ['home', 'Home', '처음'], ['end', 'End', '끝'], ['shiftleft', '⇧ ←', '왼쪽 선택'], ['shiftright', '⇧ →', '오른쪽 선택'],
+        ['backspace', '⌫', '지우기'], ['delete', 'Del', '오른쪽 삭제'],
+        ['upPage', 'PgUp', '이전 쪽', function () { scrollTerm('upPage'); }],
+        ['downPage', 'PgDn', '다음 쪽', function () { scrollTerm('downPage'); }],
+        ['yes', '예', 'y + Enter'], ['no', '아니요', 'n + Enter'], ['ctrlc', 'Ctrl+C', '작업 중단']
+      ],
+      pc: [
+        ['enter', 'Enter', '실행', '{ENTER}'], ['tab', 'Tab', '탭', '{TAB}'], ['shifttab', '⇧ Tab', '이전 칸', '+{TAB}'], ['esc', 'Esc', '취소', '{ESC}'],
+        ['left', '←', '왼쪽', '{LEFT}'], ['up', '↑', '위', '{UP}'], ['down', '↓', '아래', '{DOWN}'], ['right', '→', '오른쪽', '{RIGHT}'],
+        ['home', 'Home', '처음', '{HOME}'], ['end', 'End', '끝', '{END}'], ['backspace', '⌫', '지우기', '{BACKSPACE}'], ['delete', 'Del', '오른쪽 삭제', '{DELETE}'],
+        ['all', 'Ctrl+A', '전체 선택', '^a'], ['copy', 'Ctrl+C', '복사 → 폰', doPcCopy], ['cut', 'Ctrl+X', '잘라내기', '^x'], ['paste', 'Ctrl+V', 'PC에 붙이기', function () { doPcPaste(false); }],
+        ['undo', 'Ctrl+Z', '되돌리기', '^z'], ['redo', 'Ctrl+Y', '다시 실행', '^y'], ['save', 'Ctrl+S', '저장', '^s'],
+        ['desktop', 'Win D', '바탕화면', function () { winKey('showdesktop', '모든 창 최소화 또는 복원'); }],
+        ['upPage', 'PgUp', '이전 쪽', '{PGUP}'], ['downPage', 'PgDn', '다음 쪽', '{PGDN}'],
+        ['wheelUp', '휠 ↑', '위로', function () { mouseWheel('up'); }], ['wheelDown', '휠 ↓', '아래로', function () { mouseWheel('down'); }]
+      ]
+    };
+    var keyDefaults = {
+      term: ['ctrlc', 'esc', 'tab', 'shifttab', 'yes', 'left', 'up', 'down', 'right', 'enter'],
+      pc: ['wheelUp', 'wheelDown', 'esc', 'tab', 'backspace', 'left', 'up', 'down', 'right', 'enter']
+    };
+    var keyLimit = 10;
+    var keyNames = { term: '터미널', pc: 'PC 창' };
+    var quickLayout = { term: readKeys('term'), pc: readKeys('pc') };
+    var editScope, editKeys;
+    function keyStore(scope) { return 'remote.keyLayout.v1.' + scope; }
+    function findKey(scope, id) { return keySets[scope].find(function (item) { return item[0] === id; }); }
+    function readKeys(scope) {
+      try {
+        var ids = JSON.parse(localStorage.getItem(keyStore(scope)));
+        if (Array.isArray(ids) && ids.length && ids.length <= keyLimit && new Set(ids).size === ids.length &&
+            ids.every(function (id) { return !!findKey(scope, id); })) return ids;
+      } catch (e) {}
+      return keyDefaults[scope].slice();
+    }
+    function keyButton(scope, item, kind) {
+      var id = item[0], face = item[1], note = item[2], action = item[3];
+      var button = document.createElement('button');
+      button.type = 'button';
+      button.dataset.key = id;
+      button.className = kind === 'quick' ? 'dock-key' : 'key';
+      if (id === 'enter' || id === 'yes') button.classList.add('tint');
+      if (id === 'ctrlc') button.classList.add('danger');
+      var arrow = ['left', 'right', 'up', 'down'].indexOf(id) !== -1;
+      var label = arrow ? note : face + ' · ' + note;
+      if (kind === 'quick' || scope === 'pc') label = keyNames[scope] + ' ' + label;
+      button.setAttribute('aria-label', label);
+      button.textContent = face;
+      var caption = document.createElement('small');
+      caption.textContent = note;
+      button.appendChild(caption);
+      if (kind === 'edit') {
+        // 편집 중에는 실행용 핸들러를 등록하지 않는다.
+        button.onclick = function () { toggleEditKey(id); };
+      } else {
+        button.onclick = function () {
+          if (kind === 'quick' && scope !== inputTarget) return;
+          if (typeof action === 'function') action();
+          else if (scope === 'pc') pcKey(action);
+          else sendKey(id, id === 'yes' || id === 'no' ? note : id === 'ctrlc' ? '작업 중단 (Ctrl+C)' : undefined);
+        };
+      }
+      return button;
+    }
+    function fillKeypad(container, scope, kind) {
+      container.replaceChildren();
+      keySets[scope].forEach(function (item) { container.appendChild(keyButton(scope, item, kind)); });
+    }
+    function renderQuickKeys() {
+      var dock = el('dockKeys');
+      var scope = inputTarget;
+      dock.replaceChildren();
+      dock.setAttribute('aria-label', keyNames[scope] + ' 빠른 키');
+      dock.dataset.scope = scope;
+      var pane = el('pane-key'), pad = el(scope + 'Pad');
+      if (pane.firstElementChild !== pad) pane.prepend(pad);
+      dock.style.setProperty('--key-count', quickLayout[scope].length);
+      quickLayout[scope].forEach(function (id) { dock.appendChild(keyButton(scope, findKey(scope, id), 'quick')); });
+      updateDockHeight();
+    }
+    function refreshEditKeys() {
+      el('keySelection').querySelectorAll('.key').forEach(function (button) {
+        var n = editKeys.indexOf(button.dataset.key) + 1;
+        button.setAttribute('aria-pressed', String(n > 0));
+        if (n) button.dataset.order = n; else delete button.dataset.order;
+      });
+      el('keyCount').textContent = editKeys.length + ' / ' + keyLimit;
+      el('keySave').disabled = !editKeys.length;
+      el('keyHint').textContent = editKeys.length === keyLimit ? '번호는 표시 순서예요. 선택한 키를 누르면 빠집니다.' : '누른 순서대로 추가됩니다. 다시 누르면 빠집니다.';
+    }
+    function toggleEditKey(id) {
+      var index = editKeys.indexOf(id);
+      if (index !== -1) editKeys.splice(index, 1);
+      else if (editKeys.length < keyLimit) editKeys.push(id);
+      else {
+        el('keyHint').textContent = '한 자리만 비워 주세요. 선택한 키를 누르면 빠집니다.';
+        return;
+      }
+      refreshEditKeys();
+    }
+    function editQuickKeys(scope) {
+      editScope = scope;
+      editKeys = quickLayout[scope].slice();
+      el('keyTitle').textContent = keyNames[scope] + ' 빠른 키';
+      fillKeypad(el('keySelection'), scope, 'edit');
+      refreshEditKeys();
+      el('keyDialog').showModal();
+      el('keySelection').scrollTop = 0;
+    }
+    el('keyReset').onclick = function () { editKeys = keyDefaults[editScope].slice(); refreshEditKeys(); };
+    el('keyClear').onclick = function () { editKeys = []; refreshEditKeys(); };
+    el('keyCancel').onclick = function () { el('keyDialog').close(); };
+    el('keySave').onclick = function () {
+      if (!editKeys.length) return;
+      quickLayout[editScope] = editKeys.slice();
+      var saved = true;
+      try { localStorage.setItem(keyStore(editScope), JSON.stringify(editKeys)); } catch (e) { saved = false; }
+      el('keyDialog').close();
+      if (editScope === inputTarget) {
+        renderQuickKeys();
+        if (el('dockKeys').hidden) el('quickKeysToggle').click();
+      }
+      showToast(keyNames[editScope] + (saved ? ' 빠른 키를 저장했어요' : ' 빠른 키를 이 화면에서만 적용했어요'));
+    };
+    fillKeypad(el('termKeys'), 'term', 'pad');
+    fillKeypad(el('pcKeys'), 'pc', 'pad');
+    renderQuickKeys();
 
     // 휴대폰·패드 배치별로 마지막 빠른 키 펼침 상태를 기억한다.
     (function setupQuickKeys() {
@@ -1636,7 +1779,15 @@ function getIphoneWebAppHtml(build = '') {
     document.addEventListener('webkitfullscreenchange', onNativeFsChange);
 
     function setTarget(t) {
+      var changed = t !== inputTarget;
       inputTarget = t;
+      if (changed) {
+        renderQuickKeys();
+        if (el('pane-key').classList.contains('on') && !fsOn) {
+          if (tabletLayout.matches) el('toolsPanel').scrollTop = 0;
+          else if (el('mainMenuTabs').getBoundingClientRect().top < 0) scrollToRemoteTools(el('mainMenuTabs'));
+        }
+      }
       setSeg('targetSeg', t);
       el('attachBtn').hidden = t !== 'term'; // PC 창에는 경로가 글자로만 들어가므로 에이전트에게 보낼 때만 쓴다
       el('promptInput').placeholder = t === 'term' ? '메시지' : 'PC 창에 입력';

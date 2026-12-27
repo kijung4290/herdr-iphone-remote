@@ -66,9 +66,11 @@ test('a new task runs in Herdr, stays linked after a restart, and can be renamed
   assert.equal(s.host.appCalls.at(-1)[1].name, '새 이름'); // 번호 꼬리표 없이 바뀐다
   assert.equal((await s.press({ action: 'sendPrompt', terminalId: made.result.id, text: '이어서 해줘' })).ok, true);
   assert.equal(s.sent('terminal.send').at(-1).text, '이어서 해줘');
-  await s.press({ action: 'key', terminalId: made.result.id, key: 'shifttab' });
+  for (const key of ['shifttab', 'backspace', 'delete', 'home', 'end']) {
+    await s.press({ action: 'key', terminalId: made.result.id, key });
+  }
   await s.press({ action: 'scroll', terminalId: made.result.id, direction: 'upPage' });
-  assert.deepEqual(s.sent('terminal.keys').map(c => c.keys), [['shift+tab'], ['pageup']]);
+  assert.deepEqual(s.sent('terminal.keys').map(c => c.keys), [['shift+tab'], ['backspace'], ['delete'], ['home'], ['end'], ['pageup']]);
   assert.equal((await s.act('closeTerminal', { id: made.result.id })).ok, true);
   const after = (await s.get('/api/state')).sessions[0];
   assert.deepEqual([after.open, after.status], [false, 'closed']);

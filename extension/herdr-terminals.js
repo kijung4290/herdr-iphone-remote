@@ -15,6 +15,7 @@ const DETAIL_MS = 15000;   // 제목·폭·pid
 const HISTORY_LINES = 400;
 const KEYS = {
   enter: ['enter'], yes: ['y', 'enter'], no: ['n', 'enter'], esc: ['esc'], ctrlc: ['ctrl+c'],
+  backspace: ['backspace'], delete: ['delete'], home: ['home'], end: ['end'],
   tab: ['tab'], shifttab: ['shift+tab'], shiftleft: ['shift+left'], shiftright: ['shift+right'],
   up: ['up'], down: ['down'], left: ['left'], right: ['right']
 };

@@ -261,6 +261,7 @@ async function sendSpecialKeyToTerminal(key, target) {
     esc: '\x1b',
     ctrlc: '\x03',
     tab: '\t',
+    backspace: '\x7f', delete: '\x1b[3~', home: '\x1b[H', end: '\x1b[F',
     shifttab: '\x1b[Z',
     shiftleft: '\x1b[1;2D',
     shiftright: '\x1b[1;2C',

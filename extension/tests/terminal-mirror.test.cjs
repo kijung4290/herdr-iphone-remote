@@ -131,13 +131,13 @@ test('terminal-text route and shift keys reach the selected terminal', async t =
   assert.equal(off.available, false);
   const missing = await get('/api/terminal-text?id=nope');
   assert.equal(missing.ok, false);
-  for (const key of ['shiftleft', 'shiftright', 'shifttab']) {
+  for (const key of ['shiftleft', 'shiftright', 'shifttab', 'backspace', 'delete', 'home', 'end']) {
     const res = await fetch(ext.url + '/api/action', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ action: 'key', key, terminalId: session.id })
     });
     assert.equal((await res.json()).ok, true);
   }
-  const sent = ext.vscode.window.terminals[0].sent.slice(-3).map(s => s.text);
-  assert.deepEqual(sent, ['\x1b[1;2D', '\x1b[1;2C', '\x1b[Z']);
+  const sent = ext.vscode.window.terminals[0].sent.slice(-7).map(s => s.text);
+  assert.deepEqual(sent, ['\x1b[1;2D', '\x1b[1;2C', '\x1b[Z', '\x7f', '\x1b[3~', '\x1b[H', '\x1b[F']);
 });
