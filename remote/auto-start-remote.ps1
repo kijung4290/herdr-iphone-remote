@@ -1,6 +1,7 @@
 ﻿param(
     [switch]$TailscaleOnly,
-    [switch]$NoLaunchCode
+    [switch]$NoLaunchCode,
+    [switch]$CheckExisting
 )
 # 아이폰 원격 자동 시작 (Tailscale 전용).
 # mode.json의 host가 herdr이면 Herdr와 숨은 원격 서버(server.cmd)만 켜고, 아니면 예전처럼 VS Code를 켠다.
@@ -167,6 +168,19 @@ try {
     }
 
     # 4. 이 PC의 계정과 443번 전용 경로를 모두 확인한 뒤에만 주소를 알린다.
+    if ($CheckExisting) {
+        # 자동 점검에서 계정을 변경하거나 일시적인 실패로 동작하던 접속 주소를 지우지 않는다.
+        $saved = Get-Content -LiteralPath $StateFile -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+        $identity = Get-RemoteIdentity $ts
+        if (-not $identity -or $saved.loginSha256 -ne $identity.LoginSha256 -or $saved.padUrl -ne ('https://' + $identity.Dns)) {
+            Write-Log 'HTTPS check: waiting for the original account and address'
+            return
+        }
+        $state = Sync-RemoteServe $ts $Port
+        if ($state.error) { Write-Log "HTTPS check: $($state.error)" }
+        else { Write-Log 'HTTPS check: route verified' }
+        return
+    }
     $state = Sync-RemoteServe $ts $Port
     Save-RemoteServeState $StateFile $state
     if ($state.error) { Write-Log "tailscale serve unavailable: $($state.error)" }

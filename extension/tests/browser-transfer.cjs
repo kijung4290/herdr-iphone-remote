@@ -22,7 +22,8 @@ const { loadExtension } = require('./harness.cjs');
   try {
     browser = await chromium.launch({ headless: true, ...(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {}) });
     for (const [name, viewport] of [['phone', { width: 320, height: 700 }], ['laptop', { width: 1280, height: 800 }]]) {
-      const context = await browser.newContext({ viewport, acceptDownloads: true, permissions: ['clipboard-read', 'clipboard-write'] });
+      // 이 시험은 page.route로 응답을 바꾼다. 서비스 워커 복구는 browser-offline에서 따로 검증한다.
+      const context = await browser.newContext({ serviceWorkers: 'block', viewport, acceptDownloads: true, permissions: ['clipboard-read', 'clipboard-write'] });
       const page = await context.newPage();
       const errors = []; page.on('pageerror', e => errors.push(e.message));
       await page.goto(app.url);

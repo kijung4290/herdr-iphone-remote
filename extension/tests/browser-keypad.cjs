@@ -6,7 +6,9 @@ const { chromium, webkit } = require(process.env.PLAYWRIGHT_PATH);
 
 async function check(browser, url, width, height) {
   const label = browser.browserType().name() + ' ' + width + '×' + height;
+  // 이 시험은 page.route로 응답을 바꾼다. 서비스 워커 복구는 browser-offline에서 따로 검증한다.
   const page = await browser.newPage({
+    serviceWorkers: 'block',
     viewport: { width, height }, colorScheme: width === 320 ? 'dark' : 'light',
     isMobile: true, hasTouch: true, deviceScaleFactor: 1, reducedMotion: 'reduce'
   });

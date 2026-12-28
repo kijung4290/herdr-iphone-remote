@@ -119,6 +119,10 @@ notify = ["node", "C:/Users/<사용자>/AppData/Local/vscode-remote/notify-hook.
 | `admin/` | `install-admin-remote.ps1` 외 | (선택) 관리자 권한 입력 도우미 설치 |
 
 ## 점검
+원격 서버가 시작된 뒤에는 이 PC에서 약 45초마다 기존 Tailscale HTTPS 주소의 응답을 확인합니다. 첫 실패 후 10초 뒤에도 응답이 없으면 원래 계정과 주소를 확인하고, 443번 경로가 비어 있는 경우에만 다시 연결합니다. 다른 앱이 쓰는 경로는 유지합니다. 계정이 바뀌었거나 PC가 꺼져 있으면 자동 복구할 수 없습니다.
+
+새 버전을 한 번 열어 둔 브라우저에서는 원격 첫 화면을 받지 못할 때 연결 대기 화면이 나타날 수 있습니다. 5초마다 PC 응답을 확인하고 복구되면 자동으로 열립니다. 명령이나 입력한 글은 다시 보내지 않습니다. 403이 표시되면 두 기기에서 로그인한 계정과 접속 주소를 확인하세요.
+
 ```powershell
 & "C:\Program Files\Tailscale\tailscale.exe" serve status   # https://… (tailnet only) → proxy http://127.0.0.1:7788
 Get-NetTCPConnection -LocalPort 7788 -State Listen           # 서버가 떠 있는지
@@ -128,6 +132,7 @@ Get-Content "$env:LOCALAPPDATA\vscode-remote\auto-start.log" -Tail 30
 | 증상 | 확인할 것 |
 |---|---|
 | 아이폰에서 안 열림 | 아이폰 Tailscale(VPN) 켜짐, PC 절전·종료 여부 |
+| 노트북에서 페이지가 열리지 않음 | PC의 Windows 로그인과 양쪽 Tailscale 연결을 확인합니다. PC의 `%LOCALAPPDATA%\vscode-remote\remote-actions.log`에서 `remote HTTPS`를, `auto-start.log`에서 `HTTPS check`를 찾습니다. |
 | serve status 비어 있음 | 시작프로그램의 `HerdrRemoteAutoStart.vbs` 더블클릭 |
 | https 인증서 오류 | 관리 콘솔 HTTPS Certificates |
 | 며칠 뒤 끊김 | Tailscale 기기 키 만료 여부와 로그인 상태 확인 |
@@ -177,6 +182,8 @@ node tests/browser-reconnect.cjs
 node tests/browser-controls.cjs
 node tests/browser-keypad.cjs
 node tests/browser-clipboard.cjs
+node tests/browser-modifiers.cjs
+node tests/browser-offline.cjs
 npm run test:browser
 ```
 

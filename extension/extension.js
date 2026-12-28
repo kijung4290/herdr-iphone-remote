@@ -16,7 +16,7 @@ const { Outbox, showToast } = require('./outbox');
 const { ReceiveDest } = require('./receive-dest');
 const { createLiveControl } = require('./live-control');
 const { PWA_MANIFEST, SERVICE_WORKER_JS, pageBuild, uiText, sendScreenshot } = require('./web-app');
-const { watchForFreePort } = require('./port-watch');
+const { watchForFreePort, watchRemoteRoute } = require('./port-watch');
 const { ClipHistory, createClipApi } = require('./clip-history');
 const { Speech, createSpeechApi } = require('./speech');
 const PAGE_BUILD = pageBuild(__dirname, PLATFORM);
@@ -1050,7 +1050,20 @@ function startMobileRemoteServer(port = REMOTE_PORT, onPrimaryReady) {
   server.listen(port, '127.0.0.1');
 }
 
-let bootUiTimer = null, serveRetry = null;
+let bootUiTimer = null, serveRetry = null, routeWatch = null;
+
+// 앱을 재시작하거나 사용자가 연결을 다시 적용할 때와 달리, 정기 점검은 기존 계정만 복구한다.
+function recheckServe() {
+  const script = path.join(process.env.LOCALAPPDATA || '', 'vscode-remote', 'auto-start-remote.ps1');
+  return new Promise(resolve => {
+    execFile('powershell.exe', [
+      '-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', script, '-TailscaleOnly', '-CheckExisting'
+    ], { windowsHide: true, timeout: 80000 }, error => {
+      if (error) logAction('remote HTTPS: check failed');
+      resolve();
+    });
+  });
+}
 
 // VS Code 안에서는 새 VS Code 창을 띄우지 않도록 -TailscaleOnly 모드로만 동기화한다
 function runTailscaleSync(done) {
@@ -1071,6 +1084,9 @@ function runTailscaleSync(done) {
       if (error || !publicRemoteUrl) {
         serveRetry = setTimeout(() => runTailscaleSync(), 60000);
         serveRetry.unref?.();
+      }
+      if (publicRemoteUrl && !routeWatch && REMOTE_PORT === 7788) {
+        routeWatch = watchRemoteRoute({ read: readServeState, sync: recheckServe, log: logAction });
       }
       updateRemoteBar();
       if (activeProvider) activeProvider.refresh();
@@ -1411,6 +1427,8 @@ class AiStudioViewProvider {
 }
 
 function deactivate() {
+  routeWatch?.stop();
+  routeWatch = null;
   clearTimeout(serveRetry);
   if (bootUiTimer) { clearTimeout(bootUiTimer); bootUiTimer = null; }
   try { fs.unwatchFile(__filename); } catch (e) {}

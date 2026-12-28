@@ -32,7 +32,8 @@ const shot = (page, name) => page.screenshot({ path: path.join(__dirname, 'artif
     for (const [name, launch] of [['chrome', chrome], ...(wav ? [] : [['safari', () => webkit.launch()]])]) {
       const browser = await launch();
       try {
-        const context = await browser.newContext({ ...devices['iPhone 13'], ...(name === 'chrome' ? { permissions: ['microphone'] } : {}) });
+        // 이 시험은 page.route로 응답을 바꾼다. 서비스 워커 복구는 browser-offline에서 따로 검증한다.
+        const context = await browser.newContext({ serviceWorkers: 'block', ...devices['iPhone 13'], ...(name === 'chrome' ? { permissions: ['microphone'] } : {}) });
         const page = await context.newPage();
         const errors = []; page.on('pageerror', e => errors.push(e.message));
         // Windows용 WebKit에는 마이크도 소리 기능도 없어 흉내 낸다(16kHz로 못 푸는 기기인 척해 예비 길을 본다).

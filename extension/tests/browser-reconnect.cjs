@@ -13,7 +13,8 @@ const { fakeCore, fakeHost } = require('./fake-herdr.cjs');
   let browser;
   try {
     browser = await webkit.launch();
-    const page = await browser.newPage({ ...devices['iPhone 13'] });
+    // 이 시험은 page.route로 응답을 바꾼다. 서비스 워커 복구는 browser-offline에서 따로 검증한다.
+    const page = await browser.newPage({ serviceWorkers: 'block', ...devices['iPhone 13'] });
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
     await page.addInitScript(() => {

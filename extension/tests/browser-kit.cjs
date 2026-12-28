@@ -14,7 +14,8 @@ const { loadExtension, liveLog } = require('./harness.cjs');
     ['첫째', '둘째'].forEach((n, i) => { w.createTerminal({ name: n }).processId = Promise.resolve(70 + i); });
     const browser = await launch();
     try {
-      const context = await browser.newContext({ ...devices['iPhone 13'], ...(name === 'chrome' ? { permissions: ['clipboard-read', 'clipboard-write'] } : {}) });
+      // 이 시험은 page.route로 응답을 바꾼다. 서비스 워커 복구는 browser-offline에서 따로 검증한다.
+      const context = await browser.newContext({ serviceWorkers: 'block', ...devices['iPhone 13'], ...(name === 'chrome' ? { permissions: ['clipboard-read', 'clipboard-write'] } : {}) });
       const page = await context.newPage();
       const errors = []; page.on('pageerror', e => errors.push(e.message));
       let shots = [];

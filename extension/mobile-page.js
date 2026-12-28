@@ -2759,7 +2759,7 @@ function getIphoneWebAppHtml(build = '') {
       }
     }
 
-    if (pushSupported()) {
+    if ('serviceWorker' in navigator) {
       navigator.serviceWorker.register('/sw.js')
         .then(function (r) { swReg = r; return getPushState(); })
         .then(function (s) { setBell(s === 'on'); })

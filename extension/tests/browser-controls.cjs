@@ -41,7 +41,9 @@ async function inspect(page, label) {
 
 async function check(browser, url, width, height, colorScheme) {
   const label = [browser.browserType().name(), width, height, colorScheme].join(' ');
+  // 이 시험은 page.route로 응답을 바꾼다. 서비스 워커 복구는 browser-offline에서 따로 검증한다.
   const page = await browser.newPage({
+    serviceWorkers: 'block',
     viewport: { width, height }, colorScheme, reducedMotion: 'reduce',
     isMobile: width < 1024, hasTouch: true, deviceScaleFactor: 1
   });

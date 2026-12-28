@@ -19,10 +19,77 @@ const PWA_MANIFEST = JSON.stringify({
   ]
 });
 
+const WAITING_PAGE = `<!doctype html>
+<html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PC 연결 대기 · Herdr</title>
+<style>
+:root{color-scheme:light dark;font:16px/1.6 system-ui,sans-serif;word-break:keep-all}
+body{margin:0;min-height:100vh;min-height:100dvh;display:grid;place-items:center;background:#f3f6fb;color:#172844}
+main{padding:26px;max-width:25rem}header{display:flex;align-items:center;gap:10px;font-size:18px;font-weight:700}
+svg,button{background:#1c56b5;color:white;border-radius:11px}h1{font-size:24px;letter-spacing:-.6px;margin:24px 0 8px}
+p{margin:0 0 20px;color:#465976}button{font:inherit;font-weight:600;min-height:48px;border:none;padding:10px 22px;width:100%;cursor:pointer}
+button:disabled{opacity:.7}#status{font-size:14px;margin:12px 0 0;text-align:center;min-height:3.2em}
+@media(prefers-color-scheme:dark){body{background:#101824;color:#f5f7fb}p{color:#bdcce1}}
+</style>
+<main>
+<header><svg aria-hidden="true" width="36" height="36" viewBox="0 0 36 36"><path d="M10 12l6 6-6 6m9 0h7" fill="none" stroke="white" stroke-width="2" stroke-linecap="round"/></svg>Herdr</header>
+<h1>PC 연결을 기다리고 있어요</h1>
+<p>PC가 켜져 있고 두 기기의 Tailscale이 연결되어 있는지 확인해 주세요. PC가 응답하면 원격 화면이 자동으로 열립니다.</p>
+<button id="check">지금 다시 연결</button>
+<p role="status" id="status"></p>
+</main>
+<script>
+const button = document.getElementById('check'), message = document.getElementById('status');
+let timer;
+async function check() {
+  if (button.disabled) return;
+  clearTimeout(timer);
+  if (document.hidden) return;
+  button.disabled = true;
+  message.textContent = 'PC 응답 확인 중…';
+  const control = new AbortController();
+  const limit = setTimeout(() => control.abort(), 4500);
+  try {
+    const r = await fetch('/api/health', { method: 'HEAD', cache: 'no-store', redirect: 'error', signal: control.signal });
+    if (r.status === 204 && r.headers.get('X-Herdr-Remote') === '1') { location.reload(); return; }
+    if (r.status === 403) {
+      message.textContent = '접속 주소와 두 기기의 Tailscale 계정을 확인하세요.';
+      return;
+    }
+  } catch (_) {} finally { clearTimeout(limit); button.disabled = false; }
+  message.textContent = '아직 응답이 없어요. 5초 뒤 다시 확인합니다.';
+  timer = setTimeout(check, 5000);
+}
+button.onclick = check;
+window.addEventListener('online', check);
+document.addEventListener('visibilitychange', check);
+check();
+</script></html>`;
+
 // iOS는 푸시를 받을 때마다 알림을 꼭 띄워야 한다(안 띄우면 구독이 끊긴다)
 const SERVICE_WORKER_JS = `
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
+// 이전에 열어 본 기기에서 첫 화면을 받지 못하면 대기 화면만 보여 준다.
+// 사용자 화면이나 API 응답은 저장하지 않고, 동작 요청은 재전송하지 않는다.
+self.addEventListener('fetch', event => {
+  const request = event.request;
+  if (request.method !== 'GET' || request.mode !== 'navigate') return;
+  const url = new URL(request.url);
+  if (url.origin !== self.location.origin || url.pathname !== '/') return;
+  event.respondWith((async () => {
+    const control = new AbortController();
+    const timer = setTimeout(() => control.abort(), 10000);
+    try {
+      const response = await fetch(request, { signal: control.signal });
+      if (![502, 503, 504].includes(response.status)) return response;
+    } catch (_) {} finally { clearTimeout(timer); }
+    return new Response(${JSON.stringify(WAITING_PAGE)}, { status: 503, headers: {
+      'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store',
+      'Content-Security-Policy': "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'"
+    } });
+  })());
+});
 self.addEventListener('push', (e) => {
   let d = {};
   try { d = e.data ? e.data.json() : {}; } catch (err) { d = { body: e.data ? e.data.text() : '' }; }
