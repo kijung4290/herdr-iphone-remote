@@ -342,7 +342,7 @@ function getIphoneWebAppHtml(build = '') {
 
     /* 직관적인 하단/중단 메뉴 탭 바 */
     .menu-tabs {
-      display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px;
+      display: grid; grid-auto-flow: column; grid-auto-columns: minmax(44px, 1fr); gap: 4px; overflow-x: auto; scrollbar-width: none;
       margin-top: 12px; padding: 4px; border-radius: 12px; background: var(--grouped);
       box-shadow: inset 0 1px 0 var(--edge-light), 0 0 0 1px var(--sep), var(--shadow);
     }
@@ -824,7 +824,10 @@ function getIphoneWebAppHtml(build = '') {
       display: grid; grid-template-columns: minmax(0,1fr) 54px;
       grid-template-rows: auto minmax(0,1fr) auto; gap: 7px;
     }
-    .phone-layout:not(.fs) .remote-layout.tools-open { grid-template-rows: auto minmax(0,1fr) auto minmax(0,1.1fr); }
+    /* 도구가 화면 폭을 다 쓰는 높이에서는 여섯 탭과 접기 버튼 자리를 확보한다. */
+    .phone-layout:not(.fs) .remote-layout.tools-open {
+      grid-template-rows: auto minmax(clamp(0px,100% - 305px,280px),1fr) auto minmax(0,1.1fr);
+    }
     .phone-layout:not(.fs) .stack { display: contents; }
     .phone-layout .screen-switch { grid-area: 1 / 1 / 2 / -1; }
     .phone-layout:not(.fs) #viewerWrap {
@@ -840,10 +843,10 @@ function getIphoneWebAppHtml(build = '') {
     .phone-layout #clickSeg button:last-child { flex: 1.25; }
     .phone-layout:not(.fs) #phoneRail {
       grid-area: 2 / 2 / -1 / 3; align-self: start; max-height: 100%; min-height: 0;
-      display: flex; flex-direction: column; gap: 6px;
+      display: flex; flex-direction: column; gap: 3px;
     }
     .phone-layout #mainMenuTabs {
-      display: flex; flex-direction: column; gap: 3px; padding: 4px; margin: 0;
+      display: flex; flex-direction: column; gap: 1px; padding: 2px 4px; margin: 0;
       overflow: auto; overscroll-behavior: contain; scrollbar-width: none; scroll-margin: 0;
     }
     .phone-layout .menu-tab {
@@ -894,7 +897,6 @@ function getIphoneWebAppHtml(build = '') {
     }
     @container remote (max-height: 455px) {
       .phone-layout .menu-tab { flex-basis: 44px; }
-      .phone-layout #mainMenuTabs { gap: 1px; padding-block: 2px; }
       .phone-layout #screenToolbar:not(.text-mode) { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; }
       .phone-layout #screenToolbar:not(.text-mode) .icon-btn { order: -1; flex: none; }
       .phone-layout #clickSeg { flex: 1 0 max(242px, calc(100% - 48px)); }
@@ -915,6 +917,70 @@ function getIphoneWebAppHtml(build = '') {
       .phone-layout .custom-chip button { font-size: 12px; }
       .phone-layout #pane-cmd .clip-btn { font-size: 12px; }
       .phone-layout .ws-head-actions { flex-wrap: wrap; }
+    }
+
+    /* 도구를 옮겨도 글자, 입력 방향과 키 순서는 그대로 유지한다. */
+    .remote-layout.tools-left { direction: rtl; }
+    .remote-layout.tools-left > * { direction: ltr; }
+    body:not(.phone-layout) .tools-left #toolsPanel { border-left: 0; padding-left: 0; }
+    #mainMenuTabs .menu-tab[hidden], .phone-layout #prefWide, body:not(.phone-layout) #prefPhone { display: none; }
+    .phone-layout .tools-left .menu-tab[aria-expanded=true]::before { left: auto; right: 0; }
+    .phone-layout:not(.fs) .remote-layout.tabs-bottom { grid-template-columns: minmax(0,1fr); grid-template-rows: auto minmax(0,1fr) auto auto; }
+    .phone-layout:not(.fs) .remote-layout.tabs-bottom.tools-open { grid-template-rows: auto minmax(0,1fr) auto minmax(0,1.1fr) auto; }
+    .phone-layout:not(.fs) .tabs-bottom #phoneRail { grid-area: -2 / 1 / -1 / -1; }
+    .phone-layout .tabs-bottom #mainMenuTabs { flex-direction: row; gap: 2px; padding: 3px; }
+    .phone-layout .tabs-bottom .menu-tab { flex: 1 0 44px; }
+    .phone-layout .tabs-bottom #phoneClose, .phone-layout .tabs-bottom .menu-tab::before { display: none; }
+    @container (max-width: 305px) {
+      body:not(.phone-layout) .menu-tabs { gap: 0; padding-inline: 2px; }
+      body:not(.phone-layout) .menu-tab { padding-inline: 0; font-size: 11px; }
+    }
+    .keys-right #quickKeysToggle { order: 2; }
+    .keys-below #dockKeys { grid-column: 1 / -1; grid-row: auto; }
+    .keys-below .quick-toggle::after { transform: rotate(135deg); }
+    .keys-below .quick-toggle[aria-expanded="true"]::after { transform: rotate(-45deg); }
+    .keys-single #dockKeys:not([hidden]) {
+      display: flex; overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x proximity;
+      min-width: 0; scrollbar-width: thin; padding-block: 1px;
+    }
+    .keys-single .dock-key { flex: 1 0 60px; scroll-snap-align: start; }
+    .pref-heading { display: flex; align-items: center; justify-content: space-between; padding: 6px 3px; gap: 4px; }
+    .pref-heading h2 { font-size: 15px; white-space: nowrap; }
+    #prefStatus { font-size: 11px; color: var(--label-2); text-align: right; }
+    .pref-group { margin-bottom: 9px; }
+    .pref-group h3 { font-size: 13px; margin: 3px 4px 6px; font-weight: 600; }
+    .pref-group > h3:not(:first-child) { margin-top: 14px; }
+    #pane-settings button { min-height: 44px; font-size: 13px; }
+    #pane-settings .segmented { width: 100%; }
+    .pref-link, #prefReset {
+      display: flex; align-items: center; width: 100%; gap: 8px; padding: 0 10px;
+      color: var(--blue); font-weight: 600; border-radius: 9px; background: var(--accent-fill);
+    }
+    .pref-link { margin-top: 6px; }
+    .pref-link span { margin-left: auto; font-size: 12px; color: var(--label-2); font-weight: 500; }
+    .pref-link::after { content: ""; width: 6px; height: 6px; border: 1.5px solid; border-width: 1.5px 1.5px 0 0; transform: rotate(45deg); }
+    #prefReset { justify-content: center; background: var(--fill); }
+    .pref-note { font-size: 12px; padding: 4px; line-height: 1.5; color: var(--label-2); word-break: keep-all; }
+    #keyReorder { background: var(--accent-fill); }
+    #keyDialog header { gap: 6px; }
+    #keyReorder:disabled, #orderList button:disabled { opacity: .35; }
+    #orderList { min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 2px; list-style: none; }
+    #orderList li { display: flex; align-items: center; gap: 4px; padding: 4px 0; border-bottom: 1px solid var(--sep); }
+    #orderList li.drop { box-shadow: inset 0 0 0 2px var(--blue); border-radius: 10px; }
+    .order-label { flex: 1; min-width: 0; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+    .order-label small { display: block; font-size: 11px; font-weight: 500; color: var(--label-2); }
+    .order-grip { flex: none; width: 44px; height: 44px; display: grid; place-items: center; color: var(--label-2); cursor: grab; touch-action: none; }
+    .order-grip::before { content: ""; width: 16px; height: 24px; background: radial-gradient(circle, currentColor 1.65px, transparent 2px) 0 0 / 8px 8px; }
+    #orderList button { padding: 0 6px; background: var(--fill); }
+    #orderList button[data-step] { font-size: 18px; }
+    #orderList button[aria-pressed=true] { background: var(--accent-fill); }
+    #orderList button[aria-pressed=false] { color: var(--label-2); }
+    #orderDialog #orderSave { min-width: 76px; padding: 0 16px; color: white; background: var(--action); margin-left: auto; }
+    .order-feedback { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+    @media (max-width: 359px) {
+      .key-dialog header { gap: 3px; }
+      .key-dialog h2 { font-size: 14px; }
+      .key-dialog header button:not(.key) { padding-inline: 5px; }
     }
 
     @media (prefers-reduced-motion: reduce) {
@@ -1030,8 +1096,7 @@ function getIphoneWebAppHtml(build = '') {
   </div>
   </div>
 
-  <!-- 메뉴 탭: 작업실(기본) · 명령어 · 키패드 · 옮기기 · PC 관리 -->
-  <!-- 같은 메뉴를 휴대폰에서는 화면 오른쪽, 넓은 화면에서는 도구 위에 둔다. -->
+  <!-- 메뉴를 복제하지 않고 화면 폭에 맞춰 같은 요소를 옮긴다. -->
   <div id="phoneRail">
     <button type="button" id="phoneClose" onclick="closePhoneTools()" aria-label="도구 접기" aria-controls="toolsPanel">
       <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="m6 5 6 6 6-6M6 12l6 6 6-6"/></svg>
@@ -1059,6 +1124,10 @@ function getIphoneWebAppHtml(build = '') {
     <button class="menu-tab" data-tab="pc" onclick="setMenuTab('pc', true)">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
       <span>PC 관리</span>
+    </button>
+    <button class="menu-tab" data-tab="settings" onclick="setMenuTab('settings', true)">
+      <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 5h3m4 0h11M3 12h11m4 0h3M3 19h6m4 0h8"/><circle cx="8" cy="5" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="11" cy="19" r="2"/></svg>
+      <span>설정</span>
     </button>
   </nav>
 
@@ -1271,17 +1340,73 @@ function getIphoneWebAppHtml(build = '') {
     </div>
   </section>
 
+  <section class="tab-pane" id="pane-settings" aria-labelledby="settingsHeading">
+    <div class="pref-heading">
+      <h2 id="settingsHeading">화면 설정</h2>
+      <span id="prefStatus" role="status">이 기기에 자동 저장</span>
+    </div>
+    <div class="card pref-group">
+      <div id="prefPhone">
+        <h3>탭 위치</h3>
+        <div class="segmented" id="tabSide" role="group" aria-label="탭 위치">
+          <button data-v="left">왼쪽</button><button data-v="right">오른쪽</button><button data-v="bottom">아래</button>
+        </div>
+      </div>
+      <div id="prefWide">
+        <h3>도구 영역 위치</h3>
+        <div class="segmented" id="toolSide" role="group" aria-label="도구 영역 위치">
+          <button data-v="left">왼쪽</button><button data-v="right">오른쪽</button>
+        </div>
+      </div>
+      <button class="pref-link" id="tabEdit" aria-haspopup="dialog">탭 순서와 표시<span id="prefCount"></span></button>
+    </div>
+    <div class="card pref-group">
+      <h3>빠른 키 편집</h3>
+      <button class="pref-link" id="prefTermKeys" aria-haspopup="dialog" onclick="editQuickKeys('term')">터미널<span id="prefTermCount"></span></button>
+      <button class="pref-link" id="prefPcKeys" aria-haspopup="dialog" onclick="editQuickKeys('pc')">PC 창<span id="prefPcCount"></span></button>
+      <h3>빠른 키 위치</h3>
+      <div class="segmented" id="keySide" role="group" aria-label="빠른 키 위치">
+        <button data-v="above">입력창 위</button><button data-v="below">입력창 아래</button>
+      </div>
+      <h3>빠른 키 버튼 위치</h3>
+      <div class="segmented" id="toggleSide" role="group" aria-label="빠른 키 버튼 위치">
+        <button data-v="left">왼쪽</button><button data-v="right">오른쪽</button>
+      </div>
+      <h3>빠른 키 표시</h3>
+      <div class="segmented" id="keyRows" role="group" aria-label="빠른 키 표시">
+        <button data-v="auto">전체 보기</button><button data-v="single">한 줄 스크롤</button>
+      </div>
+    </div>
+    <button id="prefReset">화면 배치 초기화</button>
+    <p class="pref-note">배치를 초기화해도 직접 고른 빠른 키는 유지됩니다.</p>
+  </section>
   </div>
   </main>
+
+  <dialog id="orderDialog" class="key-dialog" aria-labelledby="orderTitle" aria-describedby="orderHint">
+    <header>
+      <h2 id="orderTitle">탭 순서와 표시</h2>
+      <button type="button" id="orderCancel" autofocus>취소</button>
+    </header>
+    <p class="pref-note" id="orderHint">손잡이를 끌거나 화살표를 눌러 옮기세요.</p>
+    <ol id="orderList"></ol>
+    <span class="order-feedback" role="status" id="orderStatus"></span>
+    <footer>
+      <button type="button" id="orderReset">기본값</button>
+      <button type="button" id="orderSave">저장</button>
+    </footer>
+  </dialog>
 
   <dialog class="key-dialog" id="keyDialog" aria-labelledby="keyTitle" aria-describedby="keyHint">
     <header>
       <h2 id="keyTitle">빠른 키</h2>
       <span id="keyCount" role="status"></span>
+      <button type="button" id="keyReorder" aria-haspopup="dialog">순서</button>
       <button type="button" id="keyCancel" autofocus>취소</button>
     </header>
     <p id="keyHint" role="status"></p>
     <div class="keys" id="keySelection" role="group" aria-label="빠른 키로 쓸 버튼 선택"></div>
+    <p class="pref-note" id="keyWheelNote">휠 ↑·↓는 PC 마우스가 있는 곳을 스크롤해요.</p>
     <footer>
       <button type="button" id="keyReset">기본값</button>
       <button type="button" id="keyClear">모두 해제</button>
@@ -1465,12 +1590,82 @@ function getIphoneWebAppHtml(build = '') {
     var phoneToolsOpen = false;
     var toolOffsets = Object.create(null);
 
+    // 기기별 배치에는 알려진 위치와 탭 이름만 저장한다. 설정은 언제나 다시 열 수 있다.
+    var prefsKey = 'remote.layout.v1';
+    var prefDefaults = { tabSide: 'right', toolSide: 'right', keySide: 'above', toggleSide: 'left', keyRows: 'auto' };
+    var tabsById = new Map(Array.from(el('mainMenuTabs').children, function (b) { return [b.dataset.tab, b]; }));
+    var initialOrder = Array.from(tabsById.keys());
+    function readPrefs(saved) {
+      var prefs = Object.assign({}, prefDefaults);
+      Object.keys(prefDefaults).forEach(function (name) {
+        if (Array.from(el(name).children).some(function (b) { return b.dataset.v === saved[name]; })) prefs[name] = saved[name];
+      });
+      var order = Array.isArray(saved.order) ? saved.order.filter(function (id) { return tabsById.has(id); }) : [];
+      prefs.order = Array.from(new Set(order.concat(initialOrder)));
+      prefs.hidden = initialOrder.filter(function (id) {
+        return id !== 'settings' && Array.isArray(saved.hidden) && saved.hidden.includes(id);
+      });
+      return prefs;
+    }
+    var prefs = readPrefs({});
+    try { prefs = readPrefs(JSON.parse(localStorage.getItem(prefsKey)) || {}); } catch (e) {}
+
+    function updatePrefCounts() {
+      el('prefCount').textContent = (prefs.order.length - prefs.hidden.length) + '개 표시';
+      el('prefTermCount').textContent = quickLayout.term.length + '개';
+      el('prefPcCount').textContent = quickLayout.pc.length + '개';
+    }
+    function applyPrefs() {
+      var position = tabletLayout.matches ? prefs.toolSide : prefs.tabSide;
+      toolLayout.classList.toggle('tools-left', position === 'left');
+      toolLayout.classList.toggle('tabs-bottom', position === 'bottom');
+      var tabs = el('mainMenuTabs');
+      prefs.order.forEach(function (id, i) {
+        var tab = tabsById.get(id);
+        if (tabs.children[i] !== tab) tabs.insertBefore(tab, tabs.children[i]);
+      });
+      var dock = el('dock'), keys = el('dockKeys');
+      dock.classList.toggle('keys-right', prefs.toggleSide === 'right');
+      dock.classList.toggle('keys-single', prefs.keyRows === 'single');
+      dock.classList.toggle('keys-below', prefs.keySide === 'below');
+      var parent = prefs.keySide === 'below' ? dock : dock.querySelector('.dock-context');
+      if (keys.parentNode !== parent) parent.appendChild(keys);
+      Object.keys(prefDefaults).forEach(function (id) { setSeg(id, prefs[id]); });
+      showPhoneToolState();
+      updatePrefCounts();
+      updateDockHeight();
+    }
+    function savePrefs() {
+      applyPrefs();
+      try {
+        localStorage.setItem(prefsKey, JSON.stringify(prefs));
+        el('prefStatus').textContent = '이 기기에 저장됨';
+      } catch (e) {
+        el('prefStatus').textContent = '이 화면에서만 적용됨';
+      }
+    }
+    Object.keys(prefDefaults).forEach(function (id) {
+      el(id).addEventListener('click', function (e) {
+        var button = e.target.closest('button[data-v]');
+        if (!button) return;
+        prefs[id] = button.dataset.v;
+        savePrefs();
+      });
+    });
+    el('prefReset').onclick = function () {
+      if (!confirm('탭 위치·순서·표시와 빠른 키 배치를 초기화할까요? 직접 고른 키는 유지됩니다.')) return;
+      prefs = readPrefs({});
+      savePrefs();
+      setMenuTab('settings');
+    };
+
     function showPhoneToolState() {
       var phone = !tabletLayout.matches;
       var open = !phone || phoneToolsOpen;
       toolLayout.classList.toggle('tools-open', phone && open);
       el('mainMenuTabs').querySelectorAll('.menu-tab').forEach(function (tab) {
         var active = open && tab.dataset.tab === chosenTool;
+        tab.hidden = !active && prefs.hidden.includes(tab.dataset.tab);
         tab.classList.toggle('on', active);
         tab.setAttribute('aria-pressed', String(active));
         tab.setAttribute('aria-controls', 'pane-' + tab.dataset.tab);
@@ -1485,7 +1680,7 @@ function getIphoneWebAppHtml(build = '') {
       document.body.classList.toggle('phone-layout', phone);
       var parent = el(phone ? 'phoneRail' : 'toolsPanel');
       parent.prepend(el('mainMenuTabs'));
-      showPhoneToolState();
+      applyPrefs();
       el('toolsPanel').scrollTop = phone ? toolOffsets[chosenTool] || 0 : 0;
       if (phone && !fsOn) window.scrollTo(0, 0);
     }
@@ -1498,7 +1693,7 @@ function getIphoneWebAppHtml(build = '') {
       var active = el('mainMenuTabs').querySelector('.on');
       phoneToolsOpen = false;
       showPhoneToolState();
-      if (active) active.focus({ preventScroll: true });
+      if (active) (active.hidden ? tabsById.get('settings') : active).focus({ preventScroll: true });
     }
 
     function showCmdTools(copy) {
@@ -1510,7 +1705,7 @@ function getIphoneWebAppHtml(build = '') {
     function setMenuTab(tabName, tapped) {
       var phone = !tabletLayout.matches;
       var panel = el('toolsPanel');
-      if (!el('pane-' + tabName)) return;
+      if (!tabsById.has(tabName)) return;
       if (fsOn) exitRemoteFullscreen();
       if (phone && phoneToolsOpen && chosenTool === tabName && tapped) { closePhoneTools(); return; }
       if (phone && phoneToolsOpen) toolOffsets[chosenTool] = panel.scrollTop;
@@ -1565,10 +1760,15 @@ function getIphoneWebAppHtml(build = '') {
     };
     var keyLimit = 10;
     var keyNames = { term: '터미널', pc: 'PC 창' };
-    var quickLayout = { term: readKeys('term'), pc: readKeys('pc') };
     var editScope, editKeys;
     function keyStore(scope) { return 'remote.keyLayout.v1.' + scope; }
-    function findKey(scope, id) { return keySets[scope].find(function (item) { return item[0] === id; }); }
+    // PC 마우스 휠은 터미널 빠른 키 편집에서 직접 고른 경우에만 표시한다.
+    var optionalWheels = keySets.pc.filter(function (item) {
+      return item[0] === 'wheelUp' || item[0] === 'wheelDown';
+    }).map(function (item) { return [item[0], item[1], 'PC 창', item[3]]; });
+    var keyChoices = { term: keySets.term.concat(optionalWheels), pc: keySets.pc };
+    var quickLayout = { term: readKeys('term'), pc: readKeys('pc') };
+    function findKey(scope, id) { return keyChoices[scope].find(function (item) { return item[0] === id; }); }
     function readKeys(scope) {
       try {
         var ids = JSON.parse(localStorage.getItem(keyStore(scope)));
@@ -1587,13 +1787,15 @@ function getIphoneWebAppHtml(build = '') {
       if (id === 'ctrlc') button.classList.add('danger');
       var arrow = ['left', 'right', 'up', 'down'].indexOf(id) !== -1;
       var label = arrow ? note : face + ' · ' + note;
-      if (kind === 'quick' || scope === 'pc') label = keyNames[scope] + ' ' + label;
+      if (id === 'wheelUp' || id === 'wheelDown') label = 'PC 창 휠 ' + (id === 'wheelUp' ? '위로' : '아래로');
+      else if (kind === 'quick' || scope === 'pc') label = keyNames[scope] + ' ' + label;
       button.setAttribute('aria-label', label);
       button.textContent = face;
       var caption = document.createElement('small');
       caption.textContent = note;
       button.appendChild(caption);
       if (kind === 'edit') {
+        if (scope === 'term' && note === 'PC 창') button.title = 'PC 마우스가 있는 곳을 스크롤합니다';
         // 편집 중에는 실행용 핸들러를 등록하지 않는다.
         button.onclick = function () { toggleEditKey(id); };
       } else {
@@ -1608,7 +1810,8 @@ function getIphoneWebAppHtml(build = '') {
     }
     function fillKeypad(container, scope, kind) {
       container.replaceChildren();
-      keySets[scope].forEach(function (item) { container.appendChild(keyButton(scope, item, kind)); });
+      var items = kind === 'edit' ? keyChoices[scope] : keySets[scope];
+      items.forEach(function (item) { container.appendChild(keyButton(scope, item, kind)); });
     }
     function renderQuickKeys() {
       var dock = el('dockKeys');
@@ -1616,6 +1819,7 @@ function getIphoneWebAppHtml(build = '') {
       dock.replaceChildren();
       dock.setAttribute('aria-label', keyNames[scope] + ' 빠른 키');
       dock.dataset.scope = scope;
+      dock.scrollLeft = 0;
       var pane = el('pane-key'), pad = el(scope + 'Pad');
       if (pane.firstElementChild !== pad) pane.prepend(pad);
       dock.style.setProperty('--key-count', quickLayout[scope].length);
@@ -1630,6 +1834,7 @@ function getIphoneWebAppHtml(build = '') {
       });
       el('keyCount').textContent = editKeys.length + ' / ' + keyLimit;
       el('keySave').disabled = !editKeys.length;
+      el('keyReorder').disabled = editKeys.length < 2;
       el('keyHint').textContent = editKeys.length === keyLimit ? '번호는 표시 순서예요. 선택한 키를 누르면 빠집니다.' : '누른 순서대로 추가됩니다. 다시 누르면 빠집니다.';
     }
     function toggleEditKey(id) {
@@ -1642,10 +1847,141 @@ function getIphoneWebAppHtml(build = '') {
       }
       refreshEditKeys();
     }
+    // 목록 편집 중에는 실제 탭이나 입력 키를 누르지 않도록 별도 버튼으로 그린다.
+    var orderList = el('orderList'), orderDialog = el('orderDialog');
+    var orderingTabs, ordered, hiddenTabs, orderDrag;
+    function openOrderDialog(tabs) {
+      orderingTabs = tabs;
+      ordered = (tabs ? prefs.order : editKeys).slice();
+      hiddenTabs = new Set(prefs.hidden);
+      el('orderTitle').textContent = tabs ? '탭 순서와 표시' : '빠른 키 순서';
+      el('orderReset').textContent = tabs ? '기본값' : '순서 되돌리기';
+      el('orderSave').textContent = tabs ? '저장' : '적용';
+      el('orderHint').textContent = '손잡이를 끌거나 화살표를 눌러 옮기세요.' +
+        (tabs ? ' 표시를 누르면 탭을 숨길 수 있어요.' : ' 적용 후 편집창에서 저장하세요.');
+      el('orderStatus').textContent = '';
+      orderDrag = null;
+      drawOrder();
+      orderDialog.showModal();
+      orderList.scrollTop = 0;
+    }
+    function orderLabel(id) {
+      return orderingTabs ? tabsById.get(id).querySelector('span').textContent : findKey(editScope, id)[1];
+    }
+    function drawOrder() {
+      orderList.replaceChildren();
+      ordered.forEach(function (id, i) {
+        var li = document.createElement('li');
+        li.dataset.index = i;
+        li.innerHTML = '<span class="order-grip" aria-hidden="true"></span><span class="order-label"></span>';
+        var label = li.querySelector('.order-label');
+        label.textContent = orderLabel(id);
+        if (!orderingTabs) {
+          var note = document.createElement('small');
+          note.textContent = findKey(editScope, id)[2];
+          label.appendChild(note);
+        }
+        function control(text, action) {
+          var b = document.createElement('button');
+          b.type = 'button';
+          b.textContent = text;
+          b.setAttribute('aria-label', orderLabel(id) + ' ' + action);
+          li.appendChild(b);
+          return b;
+        }
+        if (orderingTabs && id !== 'settings') {
+          var eye = control('', '탭 표시');
+          function showVisibility() {
+            eye.textContent = hiddenTabs.has(id) ? '숨김' : '표시';
+            eye.setAttribute('aria-pressed', String(!hiddenTabs.has(id)));
+          }
+          eye.onclick = function () {
+            if (hiddenTabs.has(id)) hiddenTabs.delete(id); else hiddenTabs.add(id);
+            showVisibility();
+          };
+          showVisibility();
+        }
+        [-1, 1].forEach(function (step) {
+          var b = control(step < 0 ? '↑' : '↓', step < 0 ? '앞으로' : '뒤로');
+          b.dataset.step = step;
+          b.disabled = i + step < 0 || i + step >= ordered.length;
+          b.onclick = function () { moveItem(i, i + step, step); };
+        });
+        orderList.appendChild(li);
+      });
+    }
+    function moveItem(from, to, step) {
+      if (from === to || to < 0 || to >= ordered.length) return;
+      var id = ordered.splice(from, 1)[0];
+      ordered.splice(to, 0, id);
+      var top = orderList.scrollTop;
+      drawOrder();
+      orderList.scrollTop = top;
+      var li = orderList.children[to];
+      if (step) {
+        var next = li.querySelector('button[data-step="' + step + '"]:enabled') || li.querySelector('button[data-step]:enabled');
+        if (next) next.focus({ preventScroll: true });
+      }
+      li.scrollIntoView({ block: 'nearest' });
+      el('orderStatus').textContent = orderLabel(id) + ' ' + (to + 1) + '번째';
+    }
+    // 터치 드래그 직후 브라우저 제스처 잔여로 다음 버튼 탭이 누락되지 않도록 손잡이에서 기본 터치를 막는다.
+    orderList.addEventListener('touchstart', function (e) {
+      if (e.target.closest('.order-grip')) e.preventDefault();
+    }, { passive: false });
+    orderList.addEventListener('pointerdown', function (e) {
+      if (!e.isPrimary || e.button !== 0 || !e.target.closest('.order-grip')) return;
+      e.preventDefault();
+      var row = e.target.closest('li');
+      orderDrag = { pointer: e.pointerId, from: Number(row.dataset.index), row: row };
+      orderList.setPointerCapture(e.pointerId);
+      row.classList.add('drop');
+    });
+    orderList.addEventListener('pointermove', function (e) {
+      if (!orderDrag || orderDrag.pointer !== e.pointerId) return;
+      var box = orderList.getBoundingClientRect();
+      if (e.clientY < box.top + 20) orderList.scrollTop -= 12;
+      if (e.clientY > box.bottom - 20) orderList.scrollTop += 12;
+      var hit = document.elementFromPoint(box.left + box.width / 2, clamp(e.clientY, box.top + 5, box.bottom - 5));
+      var row = hit && hit.closest('#orderList li');
+      if (!row || row === orderDrag.row) return;
+      orderDrag.row.classList.remove('drop');
+      orderDrag.row = row;
+      row.classList.add('drop');
+    });
+    function endOrderDrag(e) {
+      if (!orderDrag || orderDrag.pointer !== e.pointerId) return;
+      var drag = orderDrag;
+      orderDrag = null;
+      drag.row.classList.remove('drop');
+      if (e.type === 'pointerup') moveItem(drag.from, Number(drag.row.dataset.index));
+    }
+    ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(function (type) { orderList.addEventListener(type, endOrderDrag); });
+    el('tabEdit').onclick = function () { openOrderDialog(true); };
+    el('keyReorder').onclick = function () { openOrderDialog(false); };
+    el('orderCancel').onclick = function () { orderDialog.close(); };
+    el('orderReset').onclick = function () {
+      ordered = orderingTabs ? initialOrder.slice() : editKeys.slice();
+      hiddenTabs.clear();
+      drawOrder();
+    };
+    el('orderSave').onclick = function () {
+      orderDialog.close();
+      if (orderingTabs) {
+        prefs.order = ordered.slice();
+        prefs.hidden = Array.from(hiddenTabs);
+        savePrefs();
+      } else {
+        editKeys = ordered.slice();
+        refreshEditKeys();
+      }
+    };
+
     function editQuickKeys(scope) {
       editScope = scope;
       editKeys = quickLayout[scope].slice();
       el('keyTitle').textContent = keyNames[scope] + ' 빠른 키';
+      el('keyWheelNote').hidden = scope !== 'term';
       fillKeypad(el('keySelection'), scope, 'edit');
       refreshEditKeys();
       el('keyDialog').showModal();
@@ -1657,12 +1993,14 @@ function getIphoneWebAppHtml(build = '') {
     el('keySave').onclick = function () {
       if (!editKeys.length) return;
       quickLayout[editScope] = editKeys.slice();
+      updatePrefCounts();
       var saved = true;
       try { localStorage.setItem(keyStore(editScope), JSON.stringify(editKeys)); } catch (e) { saved = false; }
       el('keyDialog').close();
       if (editScope === inputTarget) {
         renderQuickKeys();
-        if (el('dockKeys').hidden) el('quickKeysToggle').click();
+        // 설정에서 키를 고쳐도 기존의 접힘 상태를 유지한다.
+        if (chosenTool !== 'settings' && el('dockKeys').hidden) el('quickKeysToggle').click();
       }
       showToast(keyNames[editScope] + (saved ? ' 빠른 키를 저장했어요' : ' 빠른 키를 이 화면에서만 적용했어요'));
     };
