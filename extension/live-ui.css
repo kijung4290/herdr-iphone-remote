@@ -70,7 +70,8 @@
 #live.short .live-key-group button { min-width: 46px; padding: 0 9px; }
 #live.has-mod #liveKeyNav button:first-child { box-shadow: inset 0 -3px #ffbd6a; }
 /* 모바일은 브라우저 전체화면 지원 여부와 관계없이 조작창을 화면 위에 띄울 수 있다. */
-#liveFloat { display: contents; }
+#liveLayer, #liveFloat { display: contents; }
+#live.floating #liveLayer { display: block; position: absolute; top: 0; left: 0; transform-origin: top left; pointer-events: none; }
 #liveHead, #liveReveal { display: none; }
 #live.floating #liveFloat { display: block; bottom: max(6px,env(safe-area-inset-bottom),var(--warning-h,0px)); }
 #live.floating #liveHead { display: flex; align-items: center; gap: 6px; padding: 4px 6px 0; font-size: 13px; }

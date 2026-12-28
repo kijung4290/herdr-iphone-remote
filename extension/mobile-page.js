@@ -302,7 +302,7 @@ function getIphoneWebAppHtml(build = '') {
     .float-area.folded .float-box > :not(.float-reveal) { display: none !important; }
     .float-reveal svg { width: 20px; height: 20px; }
     #fsLayer { display: none; }
-    body.fs #fsLayer { display: block; position: fixed; z-index: 55; top: var(--fs-top,0px); left: 0; right: 0; height: var(--fs-height,100dvh); pointer-events: none; }
+    body.fs #fsLayer { display: block; position: fixed; z-index: 55; top: var(--fs-top,0px); left: 0; transform-origin: top left; pointer-events: none; }
     body.fs .viewer.text-mode {
       top: var(--fs-top,0px); bottom: auto; background: #fff; height: var(--fs-height,100dvh);
     }
@@ -2050,15 +2050,18 @@ function getIphoneWebAppHtml(build = '') {
         handle.addEventListener('pointerdown', function (e) {
           if (e.button !== 0 || !e.isPrimary || drag) return;
           dragged = false;
+          // 포인터와 같은 좌표계에서 이동 범위를 잰다. 보정 전 크기를 쓰면 확대할수록 손잡이가 느려진다.
+          var bounds = area.getBoundingClientRect(), rect = box.getBoundingClientRect();
           drag = { id: e.pointerId, px: e.clientX, py: e.clientY, x: x, y: y,
-            w: area.clientWidth - box.offsetWidth, h: area.clientHeight - box.offsetHeight };
+            w: bounds.width - rect.width, h: bounds.height - rect.height,
+            threshold: 5 / (window.visualViewport && visualViewport.scale || 1) };
           handle.setPointerCapture(e.pointerId);
           e.preventDefault();
         });
         handle.addEventListener('pointermove', function (e) {
           if (!drag || drag.id !== e.pointerId) return;
           var dx = e.clientX - drag.px, dy = e.clientY - drag.py;
-          if (!dragged && Math.hypot(dx, dy) < 5) return;
+          if (!dragged && Math.hypot(dx, dy) < drag.threshold) return;
           dragged = true;
           place(drag.w > 0 ? drag.x + dx / drag.w : x, drag.h > 0 ? drag.y + dy / drag.h : y);
         });
@@ -2079,9 +2082,22 @@ function getIphoneWebAppHtml(build = '') {
       };
     }
 
+    // 브라우저가 확대한 만큼 조작창만 줄인다. 화면을 옆으로 밀 때도 보이는 영역을 따라간다.
+    // 세로 위치는 키보드를 반영해 전체화면과 직접 조작에서 각각 맞춘다.
+    function fitControlLayer(layer, viewport) {
+      var scale = viewport && viewport.scale || 1;
+      var width = viewport ? viewport.width : innerWidth;
+      var height = viewport ? viewport.height : innerHeight;
+      layer.style.width = width * scale + 'px';
+      layer.style.height = height * scale + 'px';
+      layer.style.transform = 'translateX(' + (viewport ? viewport.offsetLeft : 0) + 'px) scale(' + 1 / scale + ')';
+      return scale;
+    }
+
     function fitFsViewport() {
       if (!fsOn) return;
       var vv = window.visualViewport;
+      var scale = fitControlLayer(el('fsLayer'), vv);
       var top = vv ? vv.offsetTop : 0;
       var height = vv ? vv.height : innerHeight;
       document.body.style.setProperty('--fs-height', height + 'px');
@@ -2091,7 +2107,7 @@ function getIphoneWebAppHtml(build = '') {
         panel.scrollTop = panel.scrollHeight;
       }
       var rect = panel.getBoundingClientRect();
-      var cover = !el('fsArea').classList.contains('folded') && rect.bottom >= top + height - 60
+      var cover = !el('fsArea').classList.contains('folded') && rect.bottom >= top + height - 60 / scale
         ? Math.min(height * 0.72, top + height - rect.top) : 0;
       document.body.style.setProperty('--fs-cover', cover + 'px');
       if (captureMode === 'text' && followLatest && !textState.hasNew) scrollTextToBottom();

@@ -14,11 +14,11 @@
   root.setAttribute('aria-label', 'PC 직접 조작');
   root.innerHTML = '<div id="liveStage" tabindex="0"><canvas id="liveCanvas"></canvas><div id="liveDotCursor" hidden></div><div id="liveRing"></div><div id="liveNotice" role="status"></div></div>' +
     '<div id="liveBarred" role="alert" hidden></div>' +
-    '<div id="liveFloat"><div id="liveTools" class="float-box">' +
+    '<div id="liveLayer"><div id="liveFloat"><div id="liveTools" class="float-box">' +
     '<div id="liveHead"><button id="liveMove" class="float-grip" aria-label="조작창 이동" title="끌어서 이동 · 누르면 위아래 전환"></button><span>끌어서 이동</span><button id="liveHide">접기</button></div>' +
     '<button id="liveReveal" class="float-reveal" aria-label="직접 조작창 보이기"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>' +
     '<div id="liveTypeRow"><textarea rows="1" id="liveKeys" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="PC에 입력"></textarea><button type="button" id="liveTypeDone">완료</button></div>' +
-    '<div class="live-bar" id="liveKeyBar" hidden></div><div class="live-bar" id="liveMainBar"></div></div></div>';
+    '<div class="live-bar" id="liveKeyBar" hidden></div><div class="live-bar" id="liveMainBar"></div></div></div></div>';
   document.body.appendChild(root);
   const stage = $('liveStage'), canvas = $('liveCanvas'), ctx = canvas.getContext('2d', { alpha: false }), dot = $('liveDotCursor'), keysBox = $('liveKeys');
 
@@ -222,7 +222,10 @@
   function resize() {
     if (!opened) return;
     const vv = window.visualViewport;
-    root.classList.toggle('short', (vv ? vv.height : window.innerHeight) < 310);
+    // PC 화면의 두 손가락 확대는 캔버스만 바꾼다. 브라우저 배율만 별도로 보정한다.
+    const scale = fitControlLayer($('liveLayer'), vv);
+    root.classList.toggle('short', (vv ? vv.height * scale : window.innerHeight) < 310);
+    liveFloat.style.setProperty('--warning-h', $('liveBarred').offsetHeight * scale + 'px');
     if (vv) { root.style.height = vv.height + 'px'; root.style.transform = 'translateY(' + vv.offsetTop + 'px)'; }
     if (root.classList.contains('typing')) showTypingSpot(); else layout();
   }
@@ -789,9 +792,7 @@
     stage.focus({ preventScroll: true });
   }
   $('liveHide').onclick = () => setLiveFold(true);
-  if (window.ResizeObserver) new ResizeObserver(() => {
-    liveFloat.style.setProperty('--warning-h', $('liveBarred').offsetHeight + 'px');
-  }).observe($('liveBarred'));
+  if (window.ResizeObserver) new ResizeObserver(resize).observe($('liveBarred'));
   function setFloating(on) {
     root.classList.toggle('floating', on);
     liveFloat.classList.toggle('float-area', on);
