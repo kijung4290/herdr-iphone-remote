@@ -15,6 +15,7 @@ const { loadExtension } = require('./harness.cjs');
     const errors = []; page.on('pageerror', e => errors.push(e.message));
     await page.goto(app.url);
     await page.waitForFunction(() => document.querySelectorAll('.ws-loose').length === 2);
+    await page.locator('#mainMenuTabs [data-tab=agent]').tap();
     const card = name => page.locator('.ws-task').filter({ hasText: name });
     await card('pwsh').getByRole('button', { name: '이름 바꾸기' }).tap();
     await page.locator('#wsRename').fill('<b>홈페이지</b> 서버');

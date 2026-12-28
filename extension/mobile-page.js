@@ -272,47 +272,66 @@ function getIphoneWebAppHtml(build = '') {
       max-height: calc(100vh - env(safe-area-inset-top) - env(safe-area-inset-bottom));
       max-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom));
     }
-    /* 글자 보기에서는 조작 막대 위에 마지막 줄까지 표시한다. */
-    body.fs .viewer.text-mode { background: #fff; }
-    body.fs:not(.fs-bar-hidden) .viewer.text-mode { bottom: calc(126px + env(safe-area-inset-bottom)); padding-bottom: 0; }
-    body.fs .viewer.text-mode .term-text { padding-bottom: 20px; }
-    body.fs .fs-bar .segmented button { min-height: 44px; }
-    .fs-bar.reading .fs-mouse, .fs-bar:not(.reading) .fs-read { display: none; }
-    .fs-bar, .fs-reveal { display: none; }
-    body.fs .fs-bar {
-      position: fixed; z-index: 55; left: 50%; transform: translateX(-50%);
-      bottom: calc(10px + env(safe-area-inset-bottom));
-      width: min(520px, calc(100vw - 20px));
-      display: flex; flex-direction: column; gap: 8px; padding: 8px; border-radius: 16px;
-      color: #fff; background: rgba(28, 28, 30, 0.78);
-      -webkit-backdrop-filter: saturate(180%) blur(20px); backdrop-filter: saturate(180%) blur(20px);
-      box-shadow: 0 0 0 0.5px rgba(84, 84, 88, 0.6), 0 8px 24px rgba(0, 0, 0, 0.4);
+    /* 손잡이의 상대 위치를 보관해 회전하거나 키보드가 열려도 창을 화면 안에 둔다. */
+    .float-area {
+      position: absolute; inset: max(6px,env(safe-area-inset-top)) max(6px,env(safe-area-inset-right))
+        max(6px,env(safe-area-inset-bottom)) max(6px,env(safe-area-inset-left));
+      pointer-events: none;
     }
-    body.fs .fs-bar .segmented { background: rgba(118, 118, 128, 0.24); }
-    body.fs .fs-bar .segmented button.on { background: #535862; color: #fff; }
-    .fs-row { display: flex; gap: 4px; }
+    .float-area .float-box {
+      position: absolute; left: var(--fx,50%); top: var(--fy,100%);
+      transform: translate(calc(-1 * var(--fx,50%)), calc(-1 * var(--fy,100%)));
+      pointer-events: auto; max-height: 100%; width: min(344px,100%);
+      overflow: auto; overscroll-behavior: contain; scrollbar-width: none; border-radius: 16px;
+      background: rgba(28,30,36,.96); color: #fff;
+      box-shadow: 0 0 0 1px #ffffff30, 0 5px 22px #0004;
+    }
+    .float-grip, .float-reveal {
+      display: grid; place-items: center; flex: none; width: 44px; height: 44px;
+      border-radius: 10px; background: #ffffff14; color: #e6edff; cursor: grab;
+      touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+    }
+    .float-grip:active, .float-reveal:active { cursor: grabbing; background: #1756ca; }
+    .float-grip::before {
+      content: ""; width: 16px; height: 24px;
+      background: radial-gradient(circle, currentColor 1.65px, transparent 2px) 0 0 / 8px 8px;
+    }
+    .float-reveal { display: none; }
+    .float-area.folded .float-box { width: 46px; border-radius: 50%; }
+    .float-area.folded .float-reveal { display: grid; width: 46px; height: 46px; }
+    .float-area.folded .float-box > :not(.float-reveal) { display: none !important; }
+    .float-reveal svg { width: 20px; height: 20px; }
+    #fsLayer { display: none; }
+    body.fs #fsLayer { display: block; position: fixed; z-index: 55; top: var(--fs-top,0px); left: 0; right: 0; height: var(--fs-height,100dvh); pointer-events: none; }
+    body.fs .viewer.text-mode {
+      top: var(--fs-top,0px); bottom: auto; background: #fff; height: var(--fs-height,100dvh);
+    }
+    body.fs .viewer.text-mode .term-text { padding-bottom: calc(18px + var(--fs-cover,0px)); }
+    .fs-bar { display: grid; gap: 6px; padding: 6px; }
+    #fsPanel:focus-within { scroll-padding-block: 6px; }
+    .fs-bar.reading .fs-mouse, .fs-bar:not(.reading) .fs-read { display: none; }
+    .fs-row { display: flex; gap: 4px; align-items: center; }
+    .fs-bar .segmented { flex: 1; background: #ffffff15; }
+    .fs-bar .segmented button { min-height: 44px; padding-inline: 1px; color: #e1e6f1; font-size: 12px; }
+    .fs-bar .segmented button.on { background: #495875; color: #fff; }
     .fs-btn {
       flex: 1; min-width: 44px; min-height: 44px; border-radius: 9px; font-size: 12px; font-weight: 600;
-      background: rgba(118, 118, 128, 0.24);
+      background: #ffffff19; color: #fff; white-space: nowrap;
     }
-    .fs-btn.close { flex: none; width: 52px; background: var(--action); }
-    /* 가로로 눕히면 높이가 귀하니 조작 막대를 한 줄로 */
-    @media (orientation: landscape) and (max-height: 500px) {
-      body.fs .fs-bar { flex-direction: row; width: min(760px, calc(100vw - 20px - env(safe-area-inset-left) - env(safe-area-inset-right))); padding: 6px; }
-      body.fs .fs-bar .segmented { flex: 1; }
-      body.fs .fs-bar .fs-row { flex: 1.3; }
-      body.fs:not(.fs-bar-hidden) .viewer.text-mode { bottom: calc(66px + env(safe-area-inset-bottom)); }
+    .fs-btn.close, #fsHide { flex: none; width: 46px; }
+    #fsCompose { background: var(--action); }
+    #fsCompose[aria-expanded=true] { background: #dce8ff; color: #093e96; }
+    body.fs #fsPanel.editing .dock {
+      display: grid; position: static; color: var(--label); background: var(--bg); padding: 6px;
     }
-    body.fs.fs-bar-hidden .fs-bar { display: none; }
-    body.fs.fs-bar-hidden .fs-reveal {
-      display: grid; place-items: center;
-      position: fixed; z-index: 55;
-      right: calc(12px + env(safe-area-inset-right)); bottom: calc(12px + env(safe-area-inset-bottom));
-      width: 44px; height: 44px; border-radius: 50%; color: #fff;
-      background: rgba(28, 28, 30, 0.6);
-      -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px);
+    #fsPanel .dock-compose, #fsPanel .dock-top { gap: 4px; }
+    #fsPanel .dock .field { gap: 0; }
+    #fsPanel .dock-target b { display: none; }
+    #fsPanel .dock .segmented button { padding-inline: 6px; }
+    @media (orientation:landscape) and (min-width:560px) and (max-height:520px) {
+      #fsArea:not(.folded) #fsPanel { width: min(620px,100%); }
+      .fs-bar { grid-template-columns: 1.1fr 1fr; }
     }
-    .fs-reveal svg { width: 18px; height: 18px; }
 
     /* 도구 묶음 */
     .group-title {
@@ -333,7 +352,7 @@ function getIphoneWebAppHtml(build = '') {
     }
     .menu-tab svg { width: 18px; height: 18px; }
     .menu-tab.on { background: var(--accent-fill); color: var(--blue); box-shadow: inset 0 0 0 1px var(--accent-stroke); }
-    .menu-tab:active { opacity: 1; transform: scale(0.95); }
+    .menu-tab:active { opacity: .75; background: var(--accent-fill); }
     .tab-pane { display: none; }
     .tools-panel { container-type: inline-size; min-width: 0; }
     @container (max-width: 345px) {
@@ -790,10 +809,117 @@ function getIphoneWebAppHtml(build = '') {
     .term-text .tl.rule { white-space: pre; overflow: hidden; }
     .text-tools #textBottomBtn.has-new, .fs-btn.has-new { background: var(--action); color: #fff; }
 
-    /* 작업실 카드는 탭 안으로 옮겨 화면을 위로 올린다 */
     #pane-agent #workspaceRoot { margin: 12px 0 0; padding: 14px; }
+
+    /* 세로 화면에서는 보던 화면 옆에 메뉴를 두고, 도구 안에서만 목록을 움직인다. */
+    #phoneRail, #cmdSwitch { display: none; }
+    body.phone-layout:not(.fs) {
+      display: flex; flex-direction: column; height: 100vh; height: 100dvh; min-height: 0; overflow: hidden;
+      --gutter-l: max(7px, env(safe-area-inset-left)); --gutter-r: max(7px, env(safe-area-inset-right));
+      padding-bottom: calc(var(--dock-h, 120px) + var(--ime-offset, 0px));
+    }
+    .phone-layout .nav { flex: none; }
+    .phone-layout:not(.fs) .remote-layout {
+      flex: 1; min-height: 0; width: 100%; padding-block: 7px; container: remote / size;
+      display: grid; grid-template-columns: minmax(0,1fr) 54px;
+      grid-template-rows: auto minmax(0,1fr) auto; gap: 7px;
+    }
+    .phone-layout:not(.fs) .remote-layout.tools-open { grid-template-rows: auto minmax(0,1fr) auto minmax(0,1.1fr); }
+    .phone-layout:not(.fs) .stack { display: contents; }
+    .phone-layout .screen-switch { grid-area: 1 / 1 / 2 / -1; }
+    .phone-layout:not(.fs) #viewerWrap {
+      grid-area: 2 / 1; width: 100%; min-width: 0; margin: 0; height: 100%; min-height: 0; max-height: none;
+      border-radius: 12px; overscroll-behavior: contain;
+    }
+    .phone-layout .term-text { padding-inline: 9px; }
+    .phone-layout #screenToolbar { grid-area: 3 / 1; min-width: 0; gap: 4px; }
+    .phone-layout .text-tools { gap: 4px; }
+    .phone-layout .text-tools #textBottomBtn { flex: none; min-width: 54px; font-size: 12px; }
+    .phone-layout .text-tools button { padding-inline: 4px; white-space: nowrap; }
+    .phone-layout #clickSeg button { padding-inline: 1px; font-size: 12px; min-width: 44px; }
+    .phone-layout #clickSeg button:last-child { flex: 1.25; }
+    .phone-layout:not(.fs) #phoneRail {
+      grid-area: 2 / 2 / -1 / 3; align-self: start; max-height: 100%; min-height: 0;
+      display: flex; flex-direction: column; gap: 6px;
+    }
+    .phone-layout #mainMenuTabs {
+      display: flex; flex-direction: column; gap: 3px; padding: 4px; margin: 0;
+      overflow: auto; overscroll-behavior: contain; scrollbar-width: none; scroll-margin: 0;
+    }
+    .phone-layout .menu-tab {
+      min-height: 44px; padding: 3px 1px; font-size: 11px; gap: 3px; flex: 0 0 clamp(44px, 6.6dvh, 54px);
+    }
+    .phone-layout .menu-tab:focus-visible { outline-offset: -2px; }
+    .phone-layout .menu-tab[aria-expanded="true"]::before {
+      content: ""; position: absolute; left: 0; top: 25%; height: 50%; width: 3px;
+      background: var(--blue); border-radius: 0 3px 3px 0;
+    }
+    .phone-layout .tf-badge { left: auto; top: 0; right: -2px; }
+    #phoneClose {
+      flex: none; display: flex; flex-direction: column; align-items: center; justify-content: center;
+      gap: 2px; min-height: 44px; font-size: 11px; font-weight: 600; color: var(--blue);
+      background: var(--accent-fill); border-radius: 11px;
+    }
+    .remote-layout:not(.tools-open) #phoneClose, .phone-layout .remote-layout:not(.tools-open) #toolsPanel { display: none; }
+    .phone-layout #toolsPanel {
+      grid-area: 4 / 1; min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain;
+      border-top: 1px solid var(--sep); padding: 5px 1px 10px; scroll-padding: 6px;
+      -webkit-overflow-scrolling: touch;
+    }
+    .phone-layout #workspaceAgents { scroll-margin-top: 0; }
+    .phone-layout #pane-agent #workspaceRoot { margin-top: 0; padding: 10px; }
+    .phone-layout .ws-tasks, .phone-layout .list.tf-list { max-height: none; overflow: visible; }
+    .phone-layout #tfDirection, .phone-layout .key-head { margin-top: 0; }
+    .phone-layout #toolsPanel .group-title { margin: 8px 5px 5px; }
+    .phone-layout #toolsPanel .card { padding: 7px; }
+    .phone-layout #cmdSwitch { display: flex; margin-bottom: 6px; }
+    .phone-layout #cmdSwitch button { min-height: 44px; white-space: nowrap; }
+    .phone-layout #pane-cmd .group-title, .phone-layout #pane-cmd:not(.copy-open) #copyTools,
+    .phone-layout #pane-cmd.copy-open #savedTools { display: none; }
+    .phone-layout .cmd-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%,108px),1fr)); gap: 5px; }
+    .phone-layout .cmd-btn { min-width: 0; padding: 7px; word-break: keep-all; }
+    .phone-layout .cmd-btn code { font-size: 12px; }
+    .phone-layout .custom-chip button { padding-inline: 8px; }
+    .phone-layout .keys { gap: 4px; }
+    .phone-layout .key { min-width: 0; font-size: 14px; }
+    .phone-layout .key-head h2 { font-size: 14px; }
+    .phone-layout .key-head button { flex: none; }
+    .phone-layout .tf-select, .phone-layout .tf-bar { gap: 4px; flex-wrap: wrap; }
+    .phone-layout .tf-select label { padding-left: 4px; gap: 6px; min-width: 80px; }
+    .phone-layout .tf-select .clip-btn, .phone-layout .tf-bar .clip-btn { padding-inline: 9px; }
+    @container remote (min-height: 585px) {
+      .phone-layout .tools-open #phoneRail { grid-row-end: 4; }
+      .phone-layout #toolsPanel { grid-column: 1 / -1; }
+      .phone-layout .menu-tab { flex-basis: 45px; }
+    }
+    @container remote (max-height: 455px) {
+      .phone-layout .menu-tab { flex-basis: 44px; }
+      .phone-layout #mainMenuTabs { gap: 1px; padding-block: 2px; }
+      .phone-layout #screenToolbar:not(.text-mode) { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; }
+      .phone-layout #screenToolbar:not(.text-mode) .icon-btn { order: -1; flex: none; }
+      .phone-layout #clickSeg { flex: 1 0 max(242px, calc(100% - 48px)); }
+      .phone-layout #screenHint { min-width: 86px; }
+    }
+    @container remote (max-height: 350px) {
+      .phone-layout #phoneClose { display: none; }
+    }
+    @container remote (max-height: 260px) {
+      .phone-layout .screen-switch { display: none; }
+      .phone-layout .tools-open #screenToolbar { display: none; }
+    }
+    @container (max-width: 290px) {
+      .phone-layout .key { font-size: 12px; }
+      .phone-layout .key small { font-size: 10px; }
+      .phone-layout .tf-bar .clip-btn { padding-inline: 5px; }
+      .phone-layout #tfDirection button { font-size: 12px; white-space: normal; }
+      .phone-layout .custom-chip button { font-size: 12px; }
+      .phone-layout #pane-cmd .clip-btn { font-size: 12px; }
+      .phone-layout .ws-head-actions { flex-wrap: wrap; }
+    }
+
     @media (prefers-reduced-motion: reduce) {
       button { transition: none; }
+      button:active { transform: none !important; }
       .dot.live { animation: none; }
       .spinner { animation: none; }
       .sheet, .sheet-backdrop { transition: none; }
@@ -873,11 +999,18 @@ function getIphoneWebAppHtml(build = '') {
   </section>
 
   <!-- 전체화면일 때만 보이는 떠 있는 조작 막대 -->
+  <div id="fsLayer">
+  <div id="fsArea" class="float-area">
+  <div id="fsPanel" class="float-box">
   <div class="fs-bar" id="fsBar" role="toolbar" aria-label="전체화면 조작">
+    <div class="fs-row">
+    <button id="fsMove" class="float-grip" aria-label="조작창 이동" title="끌어서 이동 · 누르면 위아래 전환"></button>
     <div class="segmented" id="fsScreenSeg">
       <button data-v="text" class="on" onclick="setScreenMode('text')">채팅</button>
       <button data-v="mon1" onclick="setScreenMode('mon1')">모니터 1</button>
       <button data-v="mon2" onclick="setScreenMode('mon2')">모니터 2</button>
+    </div>
+    <button class="fs-btn" id="fsHide" onclick="setFsBarHidden(true)">숨기기</button>
     </div>
     <div class="fs-row">
       <button class="fs-btn fs-read" aria-label="글자 작게" onclick="changeTermFont(-1)">가−</button>
@@ -886,15 +1019,25 @@ function getIphoneWebAppHtml(build = '') {
       <button class="fs-btn fs-mouse" id="fsClickBtn" onclick="cycleClickType()">클릭</button>
       <button class="fs-btn fs-mouse" id="fsDragBtn" aria-pressed="false" onclick="toggleScreenDrag()">드래그</button>
       <button class="fs-btn fs-mouse" id="fsZoomBtn" onclick="cycleFsZoom()">맞춤</button>
-      <button class="fs-btn" onclick="setFsBarHidden(true)">숨기기</button>
-      <button class="fs-btn close" onclick="exitFullscreen()">닫기</button>
+      <button class="fs-btn" id="fsCompose" aria-expanded="false" aria-controls="dock" onclick="toggleFsCompose()">입력</button>
+      <button class="fs-btn close" onclick="exitRemoteFullscreen()">닫기</button>
     </div>
   </div>
-  <button class="fs-reveal" onclick="setFsBarHidden(false)" aria-label="조작 막대 보이기">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+  <button class="fs-reveal float-reveal" id="fsReveal" aria-label="조작 막대 보이기">
+    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
   </button>
+  </div>
+  </div>
+  </div>
 
   <!-- 메뉴 탭: 작업실(기본) · 명령어 · 키패드 · 옮기기 · PC 관리 -->
+  <!-- 같은 메뉴를 휴대폰에서는 화면 오른쪽, 넓은 화면에서는 도구 위에 둔다. -->
+  <div id="phoneRail">
+    <button type="button" id="phoneClose" onclick="closePhoneTools()" aria-label="도구 접기" aria-controls="toolsPanel">
+      <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="m6 5 6 6 6-6M6 12l6 6 6-6"/></svg>
+      접기
+    </button>
+  </div>
   <div class="tools-panel" id="toolsPanel">
   <nav class="menu-tabs" id="mainMenuTabs" aria-label="원격 메뉴 탭">
     <button class="menu-tab on" data-tab="agent" onclick="setMenuTab('agent', true)">
@@ -931,68 +1074,75 @@ function getIphoneWebAppHtml(build = '') {
 
   <!-- 탭: 명령어 -->
   <section class="tab-pane" id="pane-cmd">
-    <div class="group-title">복사 · 붙여넣기</div>
-    <div class="card">
-      <div class="clip-section">
-        <div class="clip-label">입력창 <span id="draftState"></span></div>
-        <div class="clip-bar" role="group" aria-label="폰과 입력창">
-          <button class="clip-btn primary" id="phonePaste" onclick="pastePhone()"><svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M6 4q0-2 2-2h8q2 0 2 2v16q0 2-2 2H8q-2 0-2-2zM11 18h2"/></svg>폰에서 붙이기</button>
-          <button class="clip-btn" id="phoneCopy" data-draft onclick="copyDraft()"><svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M8 8h12v13H8zM4 16V3h11"/></svg>폰에 복사</button>
-          <button class="clip-btn clear" id="draftClear" data-draft onclick="clearPromptInput()"><svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M9 5h12v14H9l-6-7zM12 9l6 6m-6 0 6-6"/></svg>지우기</button>
+    <div class="segmented" id="cmdSwitch" role="group" aria-label="명령어 도구">
+      <button class="on" data-v="saved" aria-pressed="true" aria-controls="savedTools" onclick="showCmdTools(false)">자주 쓰는 명령</button>
+      <button data-v="copy" aria-pressed="false" aria-controls="copyTools" onclick="showCmdTools(true)">복사·붙여넣기</button>
+    </div>
+    <div id="copyTools">
+      <div class="group-title">복사 · 붙여넣기</div>
+      <div class="card">
+        <div class="clip-section">
+          <div class="clip-label">입력창 <span id="draftState"></span></div>
+          <div class="clip-bar" role="group" aria-label="폰과 입력창">
+            <button class="clip-btn primary" id="phonePaste" onclick="pastePhone()"><svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M6 4q0-2 2-2h8q2 0 2 2v16q0 2-2 2H8q-2 0-2-2zM11 18h2"/></svg>폰에서 붙이기</button>
+            <button class="clip-btn" id="phoneCopy" data-draft onclick="copyDraft()"><svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M8 8h12v13H8zM4 16V3h11"/></svg>폰에 복사</button>
+            <button class="clip-btn clear" id="draftClear" data-draft onclick="clearPromptInput()"><svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M9 5h12v14H9l-6-7zM12 9l6 6m-6 0 6-6"/></svg>지우기</button>
+          </div>
         </div>
-      </div>
-      <div class="clip-section">
-        <div class="clip-label">PC에서 가져오기 <span>입력창에 추가</span></div>
-        <div class="clip-bar pairs" role="group" aria-label="PC에서 입력창으로 가져오기">
-          <button class="clip-btn" onclick="startPartialSelect()"><svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M4 9V4h5m6 0h5v5m-5 11h5v-5m-16 0v5h5M8 12h8"/></svg>일부 선택</button>
-          <button class="clip-btn" onclick="doSelectAll()"><svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M4 4h16v16H4zM8 12l3 3 5-6"/></svg>전체 선택</button>
-          <button class="clip-btn primary" id="pcCopy" onclick="doPcCopy()"><svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M4 16v4h16v-4M12 3v12m-5-5 5 5 5-5"/></svg>선택 복사 → 폰</button>
-          <button class="clip-btn" id="pcRead" onclick="readPcClipboard()"><svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M9 3h6v4H9zM8 5H5v16h14V5h-3M9 12h6m-6 4h4"/></svg>PC 복사본 읽기</button>
+        <div class="clip-section">
+          <div class="clip-label">PC에서 가져오기 <span>입력창에 추가</span></div>
+          <div class="clip-bar pairs" role="group" aria-label="PC에서 입력창으로 가져오기">
+            <button class="clip-btn" onclick="startPartialSelect()"><svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M4 9V4h5m6 0h5v5m-5 11h5v-5m-16 0v5h5M8 12h8"/></svg>일부 선택</button>
+            <button class="clip-btn" onclick="doSelectAll()"><svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M4 4h16v16H4zM8 12l3 3 5-6"/></svg>전체 선택</button>
+            <button class="clip-btn primary" id="pcCopy" onclick="doPcCopy()"><svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M4 16v4h16v-4M12 3v12m-5-5 5 5 5-5"/></svg>선택 복사 → 폰</button>
+            <button class="clip-btn" id="pcRead" onclick="readPcClipboard()"><svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M9 3h6v4H9zM8 5H5v16h14V5h-3M9 12h6m-6 4h4"/></svg>PC 복사본 읽기</button>
+          </div>
         </div>
-      </div>
-      <div class="clip-section">
-        <div class="clip-label">입력창 → PC <span>마지막으로 누른 PC 창</span></div>
-        <div class="clip-bar pairs" role="group" aria-label="입력창에서 PC 창으로 보내기">
-          <button class="clip-btn primary" id="pcPaste" data-draft onclick="doPcPaste(false)"><svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M4 16v4h16v-4M12 15V3m-5 5 5-5 5 5"/></svg>붙여넣기</button>
-          <button class="clip-btn" id="pcType" data-draft onclick="doPcPaste(true)"><svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M13 11a5 5 0 1 1 2 2l-7 7H4v-4zM17 7h.01"/></svg>한 줄 타이핑</button>
+        <div class="clip-section">
+          <div class="clip-label">입력창 → PC <span>마지막으로 누른 PC 창</span></div>
+          <div class="clip-bar pairs" role="group" aria-label="입력창에서 PC 창으로 보내기">
+            <button class="clip-btn primary" id="pcPaste" data-draft onclick="doPcPaste(false)"><svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M4 16v4h16v-4M12 15V3m-5 5 5-5 5 5"/></svg>붙여넣기</button>
+            <button class="clip-btn" id="pcType" data-draft onclick="doPcPaste(true)"><svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M13 11a5 5 0 1 1 2 2l-7 7H4v-4zM17 7h.01"/></svg>한 줄 타이핑</button>
+          </div>
         </div>
       </div>
     </div>
-
-    <div class="group-title">자주 쓰는 명령어</div>
-    <div class="card">
-      <div class="cmd-grid">
-        <button class="cmd-btn" onclick="sendQuickCmd('/resume', '이어하기 (/resume)')">
-          <code>/resume</code>
-          <span>이전 대화 이어하기</span>
-        </button>
-        <button class="cmd-btn warn" onclick="sendQuickCmd('/permissions', '권한 설정 (/permissions)')">
-          <code>/permissions</code>
-          <span>권한 확인·변경</span>
-        </button>
-        <button class="cmd-btn" onclick="sendQuickCmd('/model', '모델 변경 (/model)')">
-          <code>/model</code>
-          <span>AI 모델 전환</span>
-        </button>
-        <button class="cmd-btn" onclick="sendQuickCmd('/status', '상태 확인 (/status)')">
-          <code>/status</code>
-          <span>현재 세션 상태</span>
-        </button>
-        <button class="cmd-btn" onclick="sendQuickCmd('/usage', '사용량 확인 (/usage)')">
-          <code>/usage</code>
-          <span>토큰·사용량 조회</span>
-        </button>
-        <button class="cmd-btn danger" onclick="sendQuickCmd('/quit', '종료 (/quit)')">
-          <code>/quit</code>
-          <span>세션 나가기</span>
-        </button>
-      </div>
-      <div class="custom-cmds" id="customCmdList"></div>
-      <div class="add-cmd-row">
-        <input id="customCmdInput" aria-label="자주 쓰는 명령어 추가" placeholder="새 명령어"
-          autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"
-          onkeydown="if(event.key==='Enter'&&!event.isComposing&&event.keyCode!==229){event.preventDefault();addCustomCmd();}" />
-        <button onclick="addCustomCmd()">+ 추가</button>
+    <div id="savedTools">
+      <div class="group-title">자주 쓰는 명령어</div>
+      <div class="card">
+        <div class="cmd-grid">
+          <button class="cmd-btn" onclick="sendQuickCmd('/resume', '이어하기 (/resume)')">
+            <code>/resume</code>
+            <span>이전 대화 이어하기</span>
+          </button>
+          <button class="cmd-btn warn" onclick="sendQuickCmd('/permissions', '권한 설정 (/permissions)')">
+            <code>/permissions</code>
+            <span>권한 확인·변경</span>
+          </button>
+          <button class="cmd-btn" onclick="sendQuickCmd('/model', '모델 변경 (/model)')">
+            <code>/model</code>
+            <span>AI 모델 전환</span>
+          </button>
+          <button class="cmd-btn" onclick="sendQuickCmd('/status', '상태 확인 (/status)')">
+            <code>/status</code>
+            <span>현재 세션 상태</span>
+          </button>
+          <button class="cmd-btn" onclick="sendQuickCmd('/usage', '사용량 확인 (/usage)')">
+            <code>/usage</code>
+            <span>토큰·사용량 조회</span>
+          </button>
+          <button class="cmd-btn danger" onclick="sendQuickCmd('/quit', '종료 (/quit)')">
+            <code>/quit</code>
+            <span>세션 나가기</span>
+          </button>
+        </div>
+        <div class="custom-cmds" id="customCmdList"></div>
+        <div class="add-cmd-row">
+          <input id="customCmdInput" aria-label="자주 쓰는 명령어 추가" placeholder="새 명령어"
+            autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"
+            onkeydown="if(event.key==='Enter'&&!event.isComposing&&event.keyCode!==229){event.preventDefault();addCustomCmd();}" />
+          <button onclick="addCustomCmd()">+ 추가</button>
+        </div>
       </div>
     </div>
   </section>
@@ -1310,39 +1460,80 @@ function getIphoneWebAppHtml(build = '') {
     var tabletLayout = window.matchMedia('(min-width: 740px), (min-width: 560px) and (orientation: landscape) and (max-height: 519px)');
     var wideKeys = window.matchMedia('(min-width: 740px) and (min-height: 520px)');
 
-    function setMenuTab(tabName, reveal) {
-      var tabs = el('mainMenuTabs').querySelectorAll('.menu-tab');
-      for (var i = 0; i < tabs.length; i++) {
-        var active = tabs[i].getAttribute('data-tab') === tabName;
-        tabs[i].classList.toggle('on', active);
-        tabs[i].setAttribute('aria-pressed', String(active));
-        tabs[i].setAttribute('aria-controls', 'pane-' + tabs[i].getAttribute('data-tab'));
-      }
-      var panes = ['cmd', 'key', 'agent', 'send', 'pc'];
-      for (var j = 0; j < panes.length; j++) {
-        var p = el('pane-' + panes[j]);
-        if (p) p.classList.toggle('on', panes[j] === tabName);
-      }
-      if (tabName === 'send' && window.openTransferTab) window.openTransferTab();
-      if (tabletLayout.matches) el('toolsPanel').scrollTop = 0;
-      else if (reveal) scrollToRemoteTools(el('mainMenuTabs'));
+    var toolLayout = document.querySelector('.remote-layout');
+    var chosenTool = 'agent';
+    var phoneToolsOpen = false;
+    var toolOffsets = Object.create(null);
+
+    function showPhoneToolState() {
+      var phone = !tabletLayout.matches;
+      var open = !phone || phoneToolsOpen;
+      toolLayout.classList.toggle('tools-open', phone && open);
+      el('mainMenuTabs').querySelectorAll('.menu-tab').forEach(function (tab) {
+        var active = open && tab.dataset.tab === chosenTool;
+        tab.classList.toggle('on', active);
+        tab.setAttribute('aria-pressed', String(active));
+        tab.setAttribute('aria-controls', 'pane-' + tab.dataset.tab);
+        if (phone) tab.setAttribute('aria-expanded', String(active));
+        else tab.removeAttribute('aria-expanded');
+      });
     }
 
-    // '보낼 곳'을 누르면 작업실 탭을 열어 다른 작업을 고를 수 있게 한다
-    function openWorkspaceTab() {
-      setMenuTab('agent');
-      if (!tabletLayout.matches) scrollToRemoteTools(el('mainMenuTabs'));
+    // 탭을 복제하면 알림 숫자와 선택 상태가 갈라지므로 같은 요소를 옮긴다.
+    function placeToolMenu() {
+      var phone = !tabletLayout.matches;
+      document.body.classList.toggle('phone-layout', phone);
+      var parent = el(phone ? 'phoneRail' : 'toolsPanel');
+      parent.prepend(el('mainMenuTabs'));
+      showPhoneToolState();
+      el('toolsPanel').scrollTop = phone ? toolOffsets[chosenTool] || 0 : 0;
+      if (phone && !fsOn) window.scrollTo(0, 0);
     }
+    if (tabletLayout.addEventListener) tabletLayout.addEventListener('change', placeToolMenu);
+    else tabletLayout.addListener(placeToolMenu);
+
+    function closePhoneTools() {
+      if (tabletLayout.matches || !phoneToolsOpen) return;
+      toolOffsets[chosenTool] = el('toolsPanel').scrollTop;
+      var active = el('mainMenuTabs').querySelector('.on');
+      phoneToolsOpen = false;
+      showPhoneToolState();
+      if (active) active.focus({ preventScroll: true });
+    }
+
+    function showCmdTools(copy) {
+      el('pane-cmd').classList.toggle('copy-open', copy);
+      setSeg('cmdSwitch', copy ? 'copy' : 'saved');
+      el('toolsPanel').scrollTop = 0;
+    }
+
+    function setMenuTab(tabName, tapped) {
+      var phone = !tabletLayout.matches;
+      var panel = el('toolsPanel');
+      if (!el('pane-' + tabName)) return;
+      if (fsOn) exitRemoteFullscreen();
+      if (phone && phoneToolsOpen && chosenTool === tabName && tapped) { closePhoneTools(); return; }
+      if (phone && phoneToolsOpen) toolOffsets[chosenTool] = panel.scrollTop;
+      chosenTool = tabName;
+      if (phone) phoneToolsOpen = true;
+      panel.querySelectorAll('.tab-pane').forEach(function (pane) {
+        pane.classList.toggle('on', pane.id === 'pane-' + tabName);
+      });
+      showPhoneToolState();
+      if (tabName === 'send' && window.openTransferTab) window.openTransferTab();
+      panel.scrollTop = phone && tapped ? toolOffsets[tabName] || 0 : 0;
+    }
+
+    function openWorkspaceTab() { setMenuTab('agent'); }
 
     function scrollToRemoteTools(node) {
+      if (node === el('viewerWrap')) { closePhoneTools(); return; }
+      var panel = el('toolsPanel');
+      var tabs = el('mainMenuTabs');
+      var top = node === tabs ? 0 : panel.scrollTop + node.getBoundingClientRect().top - panel.getBoundingClientRect().top;
+      var inset = tabletLayout.matches ? tabs.offsetHeight + 8 : 0;
       var behavior = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
-      if (tabletLayout.matches) {
-        var panel = el('toolsPanel');
-        var top = panel.scrollTop + node.getBoundingClientRect().top - panel.getBoundingClientRect().top;
-        panel.scrollTo({ top: top - el('mainMenuTabs').offsetHeight - 8, behavior: behavior });
-      } else {
-        node.scrollIntoView({ behavior: behavior, block: 'start' });
-      }
+      panel.scrollTo({ top: Math.max(0, top - inset), behavior: behavior });
     }
 
     // 키패드와 하단 빠른 키는 같은 목록을 쓴다. 브라우저에는 선택한 키의 이름과 순서만 남긴다.
@@ -1515,14 +1706,16 @@ function getIphoneWebAppHtml(build = '') {
       var viewport = window.visualViewport;
       if (!viewport) return;
       function placeAboveKeyboard() {
-        var editing = document.activeElement === el('promptInput') && Math.abs(viewport.scale - 1) < 0.02;
+        var field = document.activeElement;
+        var editingTool = !tabletLayout.matches && field && field.matches('input, textarea') && el('toolsPanel').contains(field);
+        var editing = (field === el('promptInput') || editingTool) && Math.abs(viewport.scale - 1) < 0.02;
         var offset = editing ? Math.max(0, document.documentElement.clientHeight - viewport.height - viewport.offsetTop) : 0;
         document.documentElement.style.setProperty('--ime-offset', Math.round(offset) + 'px');
       }
       viewport.addEventListener('resize', placeAboveKeyboard);
       viewport.addEventListener('scroll', placeAboveKeyboard);
-      dock.addEventListener('focusin', placeAboveKeyboard);
-      dock.addEventListener('focusout', function () { requestAnimationFrame(placeAboveKeyboard); });
+      document.addEventListener('focusin', placeAboveKeyboard);
+      document.addEventListener('focusout', function () { requestAnimationFrame(placeAboveKeyboard); });
     })();
 
     function sendQuickCmd(cmdText, label) {
@@ -1681,9 +1874,10 @@ function getIphoneWebAppHtml(build = '') {
     }
 
     document.addEventListener('keydown', function (e) {
-      if (e.key !== 'Escape') return;
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
       if (el('lpMenu').classList.contains('open')) closeLpMenu();
-      else if (fsOn) exitFullscreen();
+      else if (fsOn) exitRemoteFullscreen();
+      else if (!window.liveControlOpen && !document.querySelector('dialog[open]') && !document.body.classList.contains('sheet-open')) closePhoneTools();
     });
 
     function pickLpClick(t) {
@@ -1840,8 +2034,91 @@ function getIphoneWebAppHtml(build = '') {
       applyZoom();
     }
 
+    // 조작창의 손잡이에서 시작한 동작만 처리한다. 원격 화면의 클릭이나 끌기와 섞이지 않는다.
+    function makeFloatingControls(area, grip, reveal, toggle, moved) {
+      var box = grip.closest('.float-box');
+      var drag, x = 0.5, y = 1;
+      function place(nextX, nextY) {
+        x = clamp(nextX, 0, 1);
+        y = clamp(nextY, 0, 1);
+        area.style.setProperty('--fx', x * 100 + '%');
+        area.style.setProperty('--fy', y * 100 + '%');
+        if (moved) moved();
+      }
+      function bind(handle, tap) {
+        var dragged = false;
+        handle.addEventListener('pointerdown', function (e) {
+          if (e.button !== 0 || !e.isPrimary || drag) return;
+          dragged = false;
+          drag = { id: e.pointerId, px: e.clientX, py: e.clientY, x: x, y: y,
+            w: area.clientWidth - box.offsetWidth, h: area.clientHeight - box.offsetHeight };
+          handle.setPointerCapture(e.pointerId);
+          e.preventDefault();
+        });
+        handle.addEventListener('pointermove', function (e) {
+          if (!drag || drag.id !== e.pointerId) return;
+          var dx = e.clientX - drag.px, dy = e.clientY - drag.py;
+          if (!dragged && Math.hypot(dx, dy) < 5) return;
+          dragged = true;
+          place(drag.w > 0 ? drag.x + dx / drag.w : x, drag.h > 0 ? drag.y + dy / drag.h : y);
+        });
+        function end(e) { if (drag && drag.id === e.pointerId) drag = null; }
+        ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(function (type) { handle.addEventListener(type, end); });
+        handle.addEventListener('click', function (e) {
+          if (!dragged || !e.detail) tap();
+          dragged = false;
+        });
+      }
+      bind(grip, function () { place(x, y > 0.5 ? 0 : 1); });
+      bind(reveal, function () { toggle(false); });
+      return function (fold) {
+        drag = null;
+        area.classList.toggle('folded', fold);
+        box.scrollTop = 0;
+        if (moved) moved();
+      };
+    }
+
+    function fitFsViewport() {
+      if (!fsOn) return;
+      var vv = window.visualViewport;
+      var top = vv ? vv.offsetTop : 0;
+      var height = vv ? vv.height : innerHeight;
+      document.body.style.setProperty('--fs-height', height + 'px');
+      document.body.style.setProperty('--fs-top', top + 'px');
+      var panel = el('fsPanel');
+      if (el('promptInput') === document.activeElement && panel.clientHeight < panel.scrollHeight) {
+        panel.scrollTop = panel.scrollHeight;
+      }
+      var rect = panel.getBoundingClientRect();
+      var cover = !el('fsArea').classList.contains('folded') && rect.bottom >= top + height - 60
+        ? Math.min(height * 0.72, top + height - rect.top) : 0;
+      document.body.style.setProperty('--fs-cover', cover + 'px');
+      if (captureMode === 'text' && followLatest && !textState.hasNew) scrollTextToBottom();
+    }
+    if (window.visualViewport) {
+      visualViewport.addEventListener('resize', fitFsViewport);
+      visualViewport.addEventListener('scroll', fitFsViewport);
+    }
+    if (window.ResizeObserver) new ResizeObserver(fitFsViewport).observe(el('fsPanel'));
+    window.addEventListener('resize', fitFsViewport);
+    var foldFs = makeFloatingControls(el('fsArea'), el('fsMove'), el('fsReveal'), setFsBarHidden, fitFsViewport);
+    var dockHome = el('dock').parentNode;
+    var dockNext = el('dock').nextSibling;
+    function toggleFsCompose() {
+      var editing = el('fsPanel').classList.toggle('editing');
+      el('fsCompose').setAttribute('aria-expanded', String(editing));
+      if (editing) {
+        el('promptInput').focus({ preventScroll: true });
+        el('fsPanel').scrollTop = el('fsPanel').scrollHeight;
+      }
+      else el('promptInput').blur();
+      fitFsViewport();
+    }
+
     function setFsBarHidden(hidden) {
-      document.body.classList.toggle('fs-bar-hidden', hidden);
+      if (hidden) el('promptInput').blur();
+      foldFs(hidden);
       if (fsOn && document.body.classList.contains('fs')) {
         document.querySelector(hidden ? '.fs-reveal' : '#fsScreenSeg .on').focus({ preventScroll: true });
       }
@@ -1852,7 +2129,9 @@ function getIphoneWebAppHtml(build = '') {
       fsZoom = 'fit';
       setFsBarHidden(false);
       document.body.classList.add('fs');
-      setBackgroundInert('.nav, .screen-switch, #screenToolbar, #toolsPanel', true);
+      el('fsPanel').appendChild(el('dock'));
+      fitFsViewport();
+      setBackgroundInert('.nav, .screen-switch, #screenToolbar, #toolsPanel, #phoneRail', true);
       el('fsScreenSeg').querySelector('.on').focus({ preventScroll: true });
       applyZoom();
       // 아이패드·안드로이드처럼 지원하는 곳에서는 브라우저 주소창까지 숨긴다
@@ -1864,11 +2143,16 @@ function getIphoneWebAppHtml(build = '') {
       refreshScreen();
     }
 
-    function exitFullscreen() {
+    function exitRemoteFullscreen() {
       if (!fsOn) return;
       fsOn = false;
-      document.body.classList.remove('fs', 'fs-bar-hidden');
-      setBackgroundInert('.nav, .screen-switch, #screenToolbar, #toolsPanel', false);
+      el('promptInput').blur();
+      dockHome.insertBefore(el('dock'), dockNext);
+      el('fsPanel').classList.remove('editing');
+      el('fsCompose').setAttribute('aria-expanded', 'false');
+      document.body.classList.remove('fs');
+      updateDockHeight();
+      setBackgroundInert('.nav, .screen-switch, #screenToolbar, #toolsPanel, #phoneRail', false);
       el('screenToolbar').querySelector('.icon-btn').focus({ preventScroll: true });
       if (captureMode !== 'text') el('viewerWrap').scrollTop = 0;
       applyZoom();
@@ -1880,7 +2164,7 @@ function getIphoneWebAppHtml(build = '') {
 
     // 뒤로 가기 제스처나 Esc로 브라우저 전체화면이 풀리면 화면 덮개도 같이 닫는다
     function onNativeFsChange() {
-      if (!document.fullscreenElement && !document.webkitFullscreenElement) exitFullscreen();
+      if (!document.fullscreenElement && !document.webkitFullscreenElement) exitRemoteFullscreen();
     }
     document.addEventListener('fullscreenchange', onNativeFsChange);
     document.addEventListener('webkitfullscreenchange', onNativeFsChange);
@@ -1891,8 +2175,8 @@ function getIphoneWebAppHtml(build = '') {
       if (changed) {
         renderQuickKeys();
         if (el('pane-key').classList.contains('on') && !fsOn) {
-          if (tabletLayout.matches) el('toolsPanel').scrollTop = 0;
-          else if (el('mainMenuTabs').getBoundingClientRect().top < 0) scrollToRemoteTools(el('mainMenuTabs'));
+          el('toolsPanel').scrollTop = 0;
+          toolOffsets.key = 0;
         }
       }
       setSeg('targetSeg', t);
@@ -2377,18 +2661,22 @@ function getIphoneWebAppHtml(build = '') {
     }
 
     function scrollTextToBottom() {
+      followLatest = true;
       var v = el('viewerWrap');
       v.scrollTop = v.scrollHeight;
       markTextNew(false);
     }
 
+    var followLatest = true;
     el('viewerWrap').addEventListener('scroll', function () {
-      if (captureMode === 'text' && textState.hasNew && textAtBottom()) markTextNew(false);
+      if (captureMode !== 'text') return;
+      followLatest = textAtBottom();
+      if (textState.hasNew && followLatest) markTextNew(false);
     }, { passive: true });
     // 빠른 키를 펼치거나 키보드가 올라와 채팅 칸이 줄어도, 최신 글을 보던 중이면 계속 맨 아래를 보여 준다
     if (window.ResizeObserver) {
       new ResizeObserver(function () {
-        if (captureMode === 'text' && !textState.hasNew) scrollTextToBottom();
+        if (captureMode === 'text' && followLatest && !textState.hasNew) scrollTextToBottom();
       }).observe(el('viewerWrap'));
     }
 
@@ -2766,7 +3054,7 @@ function getIphoneWebAppHtml(build = '') {
         .catch(function () {});
     }
 
-    setMenuTab('agent');
+    placeToolMenu();
     setClickType('left');
     setZoom(175);
     renderCustomCmds();

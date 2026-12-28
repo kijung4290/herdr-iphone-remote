@@ -14,8 +14,11 @@
   root.setAttribute('aria-label', 'PC 직접 조작');
   root.innerHTML = '<div id="liveStage" tabindex="0"><canvas id="liveCanvas"></canvas><div id="liveDotCursor" hidden></div><div id="liveRing"></div><div id="liveNotice" role="status"></div></div>' +
     '<div id="liveBarred" role="alert" hidden></div>' +
+    '<div id="liveFloat"><div id="liveTools" class="float-box">' +
+    '<div id="liveHead"><button id="liveMove" class="float-grip" aria-label="조작창 이동" title="끌어서 이동 · 누르면 위아래 전환"></button><span>끌어서 이동</span><button id="liveHide">접기</button></div>' +
+    '<button id="liveReveal" class="float-reveal" aria-label="직접 조작창 보이기"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>' +
     '<div id="liveTypeRow"><textarea rows="1" id="liveKeys" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="PC에 입력"></textarea><button type="button" id="liveTypeDone">완료</button></div>' +
-    '<div class="live-bar" id="liveKeyBar" hidden></div><div class="live-bar" id="liveMainBar"></div>';
+    '<div class="live-bar" id="liveKeyBar" hidden></div><div class="live-bar" id="liveMainBar"></div></div></div>';
   document.body.appendChild(root);
   const stage = $('liveStage'), canvas = $('liveCanvas'), ctx = canvas.getContext('2d', { alpha: false }), dot = $('liveDotCursor'), keysBox = $('liveKeys');
 
@@ -774,7 +777,36 @@
   typeDone.onclick = () => { keysBox.blur(); stage.focus({ preventScroll: true }); };
   $('liveType').hidden = !coarse && !navigator.maxTouchPoints;
   $('livePad').hidden = !coarse && !navigator.maxTouchPoints;
-  $('liveFull').hidden = coarse || !root.requestFullscreen;
+  const liveFloat = $('liveFloat'), fullButton = $('liveFull');
+  fullButton.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path class="enter-full" d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6"/><path class="leave-full" d="M9 3v6H3m18 0h-6V3m0 18v-6h6m-18 0h6v6"/></svg>';
+  const foldLive = makeFloatingControls(liveFloat, $('liveMove'), $('liveReveal'), setLiveFold);
+  function setLiveFold(hidden) {
+    if (hidden) {
+      keysBox.blur();
+      toggleKeyBar(false);
+    }
+    foldLive(hidden);
+    stage.focus({ preventScroll: true });
+  }
+  $('liveHide').onclick = () => setLiveFold(true);
+  if (window.ResizeObserver) new ResizeObserver(() => {
+    liveFloat.style.setProperty('--warning-h', $('liveBarred').offsetHeight + 'px');
+  }).observe($('liveBarred'));
+  function setFloating(on) {
+    root.classList.toggle('floating', on);
+    liveFloat.classList.toggle('float-area', on);
+    foldLive(false);
+    fullButton.title = on ? '전체화면 끝내기' : '전체화면';
+    fullButton.setAttribute('aria-label', fullButton.title);
+    fullButton.setAttribute('aria-pressed', String(on));
+    if (!opened) return;
+    stage.focus({ preventScroll: true });
+    resize();
+  }
+  setFloating(false);
+  document.addEventListener('fullscreenchange', () => {
+    if (opened) setFloating(document.fullscreenElement === root);
+  });
 
   function showPad() { $('livePad').textContent = pad ? '밀면 커서' : '밀면 화면'; layout(); }
   let helping = false; // 도움말이 떠 있으면 화면을 건드리는 순간 치운다
@@ -785,7 +817,10 @@
 
   // 운영체제나 브라우저가 선점하는 조합은 화면 특수 키로 보낼 수 있다.
   async function fullscreen() {
-    if (document.fullscreenElement) { document.exitFullscreen(); return; }
+    if (document.fullscreenElement === root) { await document.exitFullscreen(); return; }
+    if (root.classList.contains('floating')) { setFloating(false); return; }
+    setFloating(true);
+    if (!root.requestFullscreen) return;
     try {
       await root.requestFullscreen();
       stage.focus({ preventScroll: true });
@@ -828,7 +863,9 @@
     keepAwake('live', false);
     keysBox.blur();
     resetKeys();
-    if (document.fullscreenElement) document.exitFullscreen();
+    if (document.fullscreenElement === root) document.exitFullscreen();
+    setFloating(false);
+    toggleKeyBar(false);
     root.hidden = true;
     document.documentElement.style.overflow = '';
     if (window.refreshScreen) refreshScreen();

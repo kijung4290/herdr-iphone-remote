@@ -69,8 +69,27 @@
 #live.short .live-key-group { display: flex; flex: none; gap: 5px; padding-right: 5px; }
 #live.short .live-key-group button { min-width: 46px; padding: 0 9px; }
 #live.has-mod #liveKeyNav button:first-child { box-shadow: inset 0 -3px #ffbd6a; }
-@media (max-width: 380px) {
-  #liveMainBar { gap: 4px; }
-  #liveMainBar button { font-size: 12px; padding: 0 4px; min-width: 44px; }
-  #liveMainBar button.exit { box-shadow: none; }
+/* 모바일은 브라우저 전체화면 지원 여부와 관계없이 조작창을 화면 위에 띄울 수 있다. */
+#liveFloat { display: contents; }
+#liveHead, #liveReveal { display: none; }
+#live.floating #liveFloat { display: block; bottom: max(6px,env(safe-area-inset-bottom),var(--warning-h,0px)); }
+#live.floating #liveHead { display: flex; align-items: center; gap: 6px; padding: 4px 6px 0; font-size: 13px; }
+#liveHead span { flex: 1; text-align: center; color: #d9e4f7; }
+#liveHide { height: 44px; min-width: 54px; border-radius: 10px; color: #fff; background: #353840; }
+#live.floating .folded #liveReveal { display: grid; }
+#live.floating .live-bar, #live.floating #liveTypeRow { padding-inline: 6px; }
+#live.floating #liveMainBar { padding-bottom: 6px; }
+#liveMainBar { gap: 4px; }
+#liveMainBar button { flex: 1 1 auto; min-width: 44px; font-size: 12px; padding: 0 3px; }
+#liveMainBar #livePad, #liveMainBar #liveScreen { white-space: normal; word-break: keep-all; line-height: 1.25; }
+#liveMainBar button.exit { box-shadow: none; }
+#liveFull { display: grid; place-items: center; background: #294c88; }
+#liveFull svg { width: 18px; height: 18px; }
+#liveFull[hidden], #liveFull[aria-pressed=true] .enter-full, #liveFull[aria-pressed=false] .leave-full { display: none; }
+#live .clip-picker { z-index: 2; }
+#live.floating.short #liveHead { padding: 0 4px; }
+#live.floating.short .live-bar { padding-top: 2px; }
+#live.floating.short.typing #liveHead { display: none; }
+@media (min-width:740px) {
+  #live:not(.floating) #liveMainBar button { flex: none; font-size: 14px; padding: 0 12px; }
 }

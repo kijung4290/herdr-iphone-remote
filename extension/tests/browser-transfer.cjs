@@ -133,7 +133,7 @@ const { loadExtension } = require('./harness.cjs');
       await app.outbox.remove(await app.outbox.ids());
       await p.close();
     }
-    // 파일이 많은 폴더는 목록 안에서 끝까지 스크롤된다
+    // 모바일에서는 원격 화면을 유지한 채 도구 영역 안에서만 파일을 끝까지 찾는다.
     fs.mkdirSync(path.join(work, '많음'));
     for (let i = 1; i <= 80; i++) fs.writeFileSync(path.join(work, '많음', '파일 ' + i + '.txt'), 'x');
     {
@@ -143,18 +143,22 @@ const { loadExtension } = require('./harness.cjs');
       await p.getByRole('button', { name: '옮기기', exact: true }).tap();
       await p.locator('.tf-open', { hasText: '많음' }).tap();
       await p.waitForFunction(() => document.querySelectorAll('.tf-row').length === 80);
-      const list = p.locator('#tfList');
-      await list.evaluate(n => n.scrollIntoView({ block: 'center' }));
+      const list = p.locator('#toolsPanel');
+      const before = await p.locator('#viewerWrap').boundingBox();
+      await p.locator('#tfList').evaluate(n => n.scrollIntoView({ block: 'start' }));
+      const start = await list.evaluate(n => n.scrollTop);
       assert.ok(await list.evaluate(n => n.scrollHeight > n.clientHeight * 2));
       const b = await list.boundingBox();
       const cdp = await c.newCDPSession(p);
       const touch = (type, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x: b.x + b.width / 2, y }] });
-      await touch('touchStart', b.y + 260);
-      for (let y = b.y + 250; y > b.y + 30; y -= 15) { await touch('touchMove', y); await p.waitForTimeout(16); }
+      await touch('touchStart', b.y + b.height - 20);
+      for (let y = b.y + b.height - 30; y > b.y + 30; y -= 15) { await touch('touchMove', y); await p.waitForTimeout(16); }
       await touch('touchEnd');
       await p.waitForTimeout(400);
-      const moved = await list.evaluate(n => n.scrollTop);
+      const moved = await list.evaluate(n => n.scrollTop) - start;
       assert.ok(moved > 120, 'touch scroll ' + moved);
+      assert.deepEqual(await p.locator('#viewerWrap').boundingBox(), before);
+      assert.equal(await p.evaluate(() => window.scrollY), 0);
       await p.locator('.tf-open', { hasText: '파일 80.txt' }).tap();
       assert.match(await p.locator('#tfCount').textContent(), /^1개 선택/);
       // PC에서 보냄: 켜고 모니터 화면을 누르면 담기 명령 한 번, 다시 '클릭'을 누르면 보통 클릭

@@ -39,12 +39,16 @@ async function check(browser, url, width, height) {
     await page.goto(url);
     await page.waitForFunction(() => window.AgentWorkspaceUI?.hasTarget);
     await tap('#mainMenuTabs [data-tab=cmd]');
+    if (await page.locator('#cmdSwitch').isVisible()) await tap('#cmdSwitch [data-v=copy]');
     await page.waitForFunction(() => {
       const dock = document.querySelector('#dock').getBoundingClientRect();
+      const panel = document.querySelector('#toolsPanel').getBoundingClientRect();
       const buttons = [...document.querySelectorAll('#pane-cmd .clip-btn')];
       return buttons.length === 9 && buttons.every(b => {
+        b.scrollIntoView({ block: 'center', behavior: 'instant' });
         const r = b.getBoundingClientRect();
-        return r.height >= 44 && r.width >= 44 && r.bottom <= dock.top + 1 && b.scrollWidth <= b.clientWidth + 1;
+        return r.height >= 44 && r.width >= 44 && r.top >= panel.top - 1 &&
+          r.bottom <= Math.min(panel.bottom, dock.top) + 1 && b.scrollWidth <= b.clientWidth + 1;
       });
     });
     for (const id of ['phoneCopy', 'pcType', 'pcPaste', 'draftClear']) assert.ok(await page.locator('#' + id).isDisabled());

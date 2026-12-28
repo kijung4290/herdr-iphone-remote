@@ -16,6 +16,7 @@ const { loadExtension } = require('./harness.cjs');
     page.on('pageerror', e => errors.push(e.message));
     await page.goto(app.url);
     await page.waitForFunction(() => window.AgentWorkspaceUI && document.querySelector('#workspaceAgents .ws-agent-row'));
+    await page.locator('#mainMenuTabs [data-tab=agent]').tap();
     async function create(title) {
       await page.getByRole('button', { name: '＋ 새 작업', exact: true }).click();
       await page.getByLabel('사용할 에이전트').selectOption('codex');

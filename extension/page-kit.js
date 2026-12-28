@@ -63,7 +63,7 @@
     if (store('remote.reloaded') === build || !idle()) return; // 같은 판으로 두 번 새로고침하지 않는다
     store('remote.reloaded', build);
     const tab = document.querySelector('#mainMenuTabs .menu-tab.on');
-    store('remote.keep', JSON.stringify({ tab: tab ? tab.dataset.tab : 'agent', mode: window.captureMode }));
+    store('remote.keep', JSON.stringify({ tab: tab ? tab.dataset.tab : null, mode: window.captureMode }));
     location.reload();
   };
 
@@ -132,7 +132,7 @@
       store('remote.keep', null);
       try {
         const k = JSON.parse(keep);
-        setMenuTab(k.tab);
+        if (k.tab) setMenuTab(k.tab);
         if (k.mode !== 'text') { setScreenMode(k.mode); }
         showToast('새 버전으로 바꿨습니다.');
       } catch (_) {}

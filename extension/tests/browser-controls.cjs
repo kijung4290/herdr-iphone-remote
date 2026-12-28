@@ -23,6 +23,7 @@ async function inspect(page, label) {
       inputFits: text.measureText(input.placeholder).width <= input.clientWidth + 1,
       menuFits: rect('#mainMenuTabs').bottom <= rect('#dock').top + 1,
       targets: menus.filter(b => b.getAttribute('aria-pressed') === 'true').length,
+      collapsed: document.body.classList.contains('phone-layout') && !document.querySelector('.remote-layout.tools-open'),
       panels: menus.every(b => document.getElementById(b.getAttribute('aria-controls'))?.id === 'pane-' + b.dataset.tab),
       selected: ['#screenSeg', '#targetSeg'].map(id => all(id + ' [aria-pressed=true]').length),
       named: all('button').filter(visible).every(b => b.textContent.trim() || b.getAttribute('aria-label') || b.title),
@@ -33,7 +34,7 @@ async function inspect(page, label) {
   assert.ok(conditions.inputFits, label + ' 입력 안내 잘림');
   assert.ok(conditions.menuFits, label + ' 메뉴와 입력창이 겹침');
   assert.deepEqual(conditions.small, [], label + ' 터치 영역');
-  assert.equal(conditions.targets, 1, label + ' 활성 메뉴');
+  assert.equal(conditions.targets, conditions.collapsed ? 0 : 1, label + ' 활성 메뉴');
   assert.equal(conditions.panels, true, label + ' 메뉴와 패널 연결');
   assert.deepEqual(conditions.selected, [1, 1], label + ' 화면 및 입력 대상 선택');
   assert.equal(conditions.named, true, label + ' 버튼 이름');
@@ -123,12 +124,14 @@ async function check(browser, url, width, height, colorScheme) {
       await inspect(page, label + ' ' + name);
     };
     await open('cmd');
+    if (await page.locator('#cmdSwitch').isVisible()) await page.locator('#cmdSwitch [data-v=copy]').tap();
     await page.locator('#pane-cmd button[onclick="startPartialSelect()"]').tap();
     assert.equal(await page.locator('#screenSeg [aria-pressed=true]').getAttribute('data-v'), 'mon1');
     assert.equal(await page.locator('#clickSeg [aria-pressed=true]').getAttribute('data-v'), 'select');
     assert.equal(await target.textContent(), initial);
     await page.locator('#screenSeg [data-v=text]').tap();
     await open('cmd');
+    if (await page.locator('#cmdSwitch').isVisible()) await page.locator('#cmdSwitch [data-v=saved]').tap();
     const input = page.locator('#customCmdInput');
     await input.fill('/review');
     await input.press('Enter');
