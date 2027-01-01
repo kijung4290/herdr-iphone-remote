@@ -49,15 +49,16 @@
   }
   function report(err) { showToast(err.message || 'PC에 연결하지 못했습니다.'); }
   async function select(id) {
-    const choice = ++selection;
     pendingTask = null; // 직접 고르면 알림으로 온 것은 잊는다
+    // PC가 창을 앞으로 가져오는 동안에도 새로 쓰는 글은 방금 누른 터미널에 속한다.
+    if (!state.terminals.some(t => t.id === id)) { showToast('닫힌 작업입니다. 다른 작업을 골라 주세요.'); return; }
+    remember(id);
+    const choice = selection;
+    showSelectedTerminal();
     try {
       await request('selectSession', { id });
-      if (selection !== choice) return;
-      remember(id);
-      showSelectedTerminal();
-      await loadState();
     } catch (e) { if (selection === choice) report(e); }
+    if (selection === choice) await loadState();
   }
   function target() { return state.terminals.find(t => t.id === selected); }
 
@@ -120,13 +121,18 @@
     $('wsForm').onsubmit = async e => {
       e.preventDefault();
       if (!submit || $('wsSave').disabled) return;
-      $('wsSave').disabled = true; $('wsCancel').disabled = true; $('wsDismiss').disabled = true;
+      setDialogBusy(true);
       $('wsFormError').textContent = '';
       try { await submit(); await loadState(); closeDialog(); }
       catch (err) { $('wsFormError').textContent = err.message || 'PC에 연결하지 못했습니다. 입력 내용은 유지했습니다.'; }
-      finally { $('wsSave').disabled = false; $('wsCancel').disabled = false; $('wsDismiss').disabled = false; }
+      finally { setDialogBusy(false); }
     };
     dialog.showModal();
+  }
+  function setDialogBusy(busy) {
+    $('wsSave').disabled = $('wsCancel').disabled = $('wsDismiss').disabled = busy;
+    $('wsFields').inert = busy;
+    $('wsFields').setAttribute('aria-busy', String(busy));
   }
   function newSession(agentId, previous) {
     if (!state.agents.length) { editAgent(); return; }
@@ -214,14 +220,14 @@
   function shortFolder(p) { return String(p || '').split(/[\\/]/).filter(Boolean).slice(-2).join('/'); }
   // /resume처럼 지난 대화 목록. 고르면 그 폴더에서 claude --resume(또는 codex resume)으로 새 터미널을 연다.
   function openRecent() {
-    let timer, token = 0;
-    async function load(query) {
-      const mine = ++token;
-      const list = $('wsRecentList');
+    let timer, token = 0, list;
+    const current = mine => mine === token && dialog.open && list.isConnected;
+    async function load(query, mine) {
+      if (!current(mine)) return;
       if (!list.childElementCount) list.appendChild(node('p', 'ws-empty', '대화 기록을 읽는 중…'));
       try {
         const items = await request('recentChats', { query });
-        if (mine !== token || !list.isConnected) return;
+        if (!current(mine)) return;
         list.replaceChildren();
         if (!items.length) list.appendChild(node('p', 'ws-empty', query ? '찾는 대화가 없어요.' : '이 PC에 남은 Claude·Codex 대화가 없어요.'));
         items.forEach(h => {
@@ -238,27 +244,41 @@
           list.appendChild(b);
         });
       } catch (e) {
-        if (mine === token) $('wsFormError').textContent = e.message;
+        if (current(mine)) $('wsFormError').textContent = e.message;
       }
     }
     async function resume(h) {
+      if ($('wsSave').disabled || !dialog.open || !list.isConnected) return;
+      clearTimeout(timer);
+      token++;
+      setDialogBusy(true);
+      $('wsDialogTitle').textContent = '대화 여는 중…';
       $('wsFormError').textContent = '';
       try {
         const r = await request('resumeChat', { provider: h.provider, sessionId: h.id });
-        closeDialog();
         remember(r.id);
         showSelectedTerminal();
         await loadState();
+        closeDialog();
         showToast(r.switched ? '이미 열려 있는 터미널로 전환했어요.' : '대화를 이어서 열었어요. 실행 화면을 확인하세요.');
-      } catch (e) { $('wsFormError').textContent = e.message; }
+      } catch (e) {
+        $('wsDialogTitle').textContent = '이전 대화 이어서 열기';
+        $('wsFormError').textContent = e.message;
+      } finally { setDialogBusy(false); }
     }
     openDialog('이전 대화 이어서 열기', '', () => {
       const q = inputField('찾기', 'wsRecentQuery', '', { type: 'search', placeholder: '제목·내용·폴더로 찾기', max: 100 });
-      q.oninput = () => { clearTimeout(timer); timer = setTimeout(() => load(q.value), 250); };
-      const list = node('div', 'ws-recent-list'); list.id = 'wsRecentList'; $('wsFields').appendChild(list);
+      q.oninput = () => {
+        clearTimeout(timer);
+        const mine = ++token;
+        list.replaceChildren();
+        $('wsFormError').textContent = '';
+        timer = setTimeout(() => load(q.value, mine), 250);
+      };
+      list = node('div', 'ws-recent-list'); list.id = 'wsRecentList'; $('wsFields').appendChild(list);
       $('wsFields').appendChild(node('p', 'ws-help', '고르면 그 폴더에서 새 터미널을 열고 대화를 이어 갑니다. 이미 VS Code나 Herdr 터미널에서 실행 중인 대화는 그 터미널로 전환합니다.'));
-      load('');
     }, null);
+    load('', ++token);
   }
   async function removeAgent(a) {
     if (!confirm(a.name + '을 에이전트 목록에서 삭제할까요? 기존 작업은 유지됩니다.')) return;
@@ -361,10 +381,12 @@
     const t = target();
     text.textContent = t ? (state.sessions.find(s => s.id === selected)?.title || t.name) : '작업을 선택하세요';
     box.classList.toggle('is-missing', !t);
+    promptDrafts.select(selected, t ? text.textContent : '선택한 작업 없음');
   }
   window.AgentWorkspaceUI = {
     refreshTarget: showDockTarget,
     get selectedTerminalId() { return selected; },
+    hasTerminal(id) { return state.terminals.some(t => t.id === id); },
     acceptState(data) {
       state = Object.assign({ agents: [], sessions: [], terminals: [], workspaceAvailable: false }, data);
       const stale = selected && !state.terminals.some(t => t.id === selected) && !state.sessions.some(s => s.id === selected);

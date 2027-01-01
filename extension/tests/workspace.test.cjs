@@ -85,6 +85,18 @@ test('corrupt store stays untouched and failed writes do not launch a terminal',
   assert.equal(m.store.sessions.length, 0);
   assert.equal(vscode.window.terminals.length, 0);
 });
+test('대상이 빠진 터미널 요청이 PC의 활성 작업으로 가지 않는다', async t => {
+  const app = await loadExtension(); t.after(() => app.close());
+  const term = app.vscode.window.createTerminal({ name: '입력하면 안 되는 창' });
+  term.show();
+  for (const action of ['sendPrompt', 'key', 'scroll']) {
+    const r = await fetch(app.url + '/api/action', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action, key: 'enter', direction: 'upPage', text: '대상 없음' }) });
+    assert.equal(r.status, 400);
+    assert.match((await r.json()).error, /작업을 다시 선택/);
+  }
+  assert.deepEqual(term.sent, []);
+});
 test('HTTP routes target a session, reject stale IDs and cross-site writes, and serve working HTML/assets', async t => {
   const app = await loadExtension(); t.after(() => app.close());
   const post = (route, body, headers = {}) => fetch(app.url + route, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) });
@@ -207,6 +219,12 @@ test('standalone fallback serves the shared page and explicitly reports that tas
     const postAction = data => fetch(url + '/api/action', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data)
     });
+    for (const action of ['sendPrompt', 'key', 'scroll', 'launchAgent']) {
+      const result = await postAction({ action, terminalId: '이전 작업', text: '시험', key: 'enter', cmd: '시험' });
+      assert.equal(result.status, 409);
+      assert.equal((await result.json()).ok, false);
+    }
+    assert.equal(commands.length, 0);
     assert.equal((await postAction({ action: 'typePcWindow', text: 'x'.repeat(70000) })).status, 400);
     assert.equal((await postAction({ action: 'typePcWindow', text: 'hello' })).status, 200);
     assert.deepEqual([...commands[0]], ['typetext', '-KeyName', '1:hello']);

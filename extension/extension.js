@@ -841,6 +841,10 @@ function startMobileRemoteServer(port = REMOTE_PORT, onPrimaryReady) {
         try {
           const data = await readJsonBody(req);
           let result = null;
+          if (['sendPrompt', 'key', 'scroll'].includes(data.action) &&
+              (typeof data.terminalId !== 'string' || !data.terminalId.trim())) {
+            throw new Error('입력할 작업을 다시 선택하세요.');
+          }
           if (data.action === 'closeAllWindows') {
             const out = await runPcControl(['-Cmd', 'closewindows']);
             const m = out && out.match(/CLOSED:(\d+)/);
@@ -871,8 +875,7 @@ function startMobileRemoteServer(port = REMOTE_PORT, onPrimaryReady) {
               await herdr.send(data.terminalId, data.text);
             }
           } else if (data.action === 'sendPrompt') {
-            let term = data.terminalId ? workspace.resolve(data.terminalId) : vscode.window.activeTerminal;
-            if (!term) term = vscode.window.createTerminal({ name: '💻 기본 터미널' });
+            const term = workspace.resolve(data.terminalId);
             if (typeof data.text !== 'string' || !data.text.trim()) throw new Error('보낼 내용을 입력하세요.');
             if (!term.herdrId) term.show(false); // Herdr에서는 보낼 때마다 PC 화면을 바꾸지 않는다
             await term.sendText(data.text, true);
@@ -981,9 +984,9 @@ function startMobileRemoteServer(port = REMOTE_PORT, onPrimaryReady) {
           } else if (data.action === 'pcKey') {
             await pcCommand({ cmd: 'sendkey', key: String(data.key || '') });
           } else if (data.action === 'scroll') {
-            await scrollActiveTerminal(data.direction, true, data.terminalId ? workspace.resolve(data.terminalId) : undefined);
+            await scrollActiveTerminal(data.direction, true, workspace.resolve(data.terminalId));
           } else if (data.action === 'key') {
-            await sendSpecialKeyToTerminal(data.key, data.terminalId ? workspace.resolve(data.terminalId) : undefined);
+            await sendSpecialKeyToTerminal(data.key, workspace.resolve(data.terminalId));
           } else {
             throw new Error('지원하지 않는 명령입니다.');
           }

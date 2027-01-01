@@ -72,7 +72,12 @@ const shot = (page, name) => page.screenshot({ path: path.join(__dirname, 'artif
         await mic.tap();
         await page.waitForFunction(() => /바꾸는 중 0:0[1-9]/.test(document.getElementById('voiceText').textContent));
         assert.equal(await mic.isDisabled(), true);
+        // 말한 뒤 다른 입력 대상으로 옮겨도 녹음은 시작한 작업에만 붙는다.
+        await page.evaluate(() => setTarget('pc'));
+        await input.fill('PC 창의 별도 초안');
         letGo(); await idle();
+        assert.equal(await input.inputValue(), 'PC 창의 별도 초안');
+        await page.evaluate(() => setTarget('term'));
         assert.equal(await input.inputValue(), '확인했어. 커밋해 줘 ');
         assert.equal(term.sent.length, 0);
         const seconds = heard.at(-1).length / 32000;

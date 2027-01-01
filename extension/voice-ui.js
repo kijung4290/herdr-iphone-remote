@@ -7,6 +7,7 @@
   const KEYBOARD = ' 아이폰 키보드의 마이크로는 말할 수 있습니다.';
   let phase = 'idle'; // idle → asking(마이크 허락) → rec(듣는 중) → busy(바꾸는 중) → idle 또는 failed(다시 보내기)
   let turn = 0;       // 취소한 뒤 늦게 도착한 결과를 버리기 위한 번호
+  let destination;
   let recorder = null, stream = null, clock = null, control = null, startedAt = 0, unsent = null;
 
   function show(next, text) {
@@ -47,6 +48,7 @@
   async function begin() {
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.MediaRecorder) { showToast('이 브라우저에서는 마이크를 쓸 수 없습니다.' + KEYBOARD); return; }
     const mine = ++turn;
+    destination = promptDrafts.active;
     unsent = null;
     show('asking', '마이크를 켜는 중');
     fetch('/api/speech/warm', { method: 'POST' }).catch(() => {}); // 말하는 동안 PC가 준비한다
@@ -95,7 +97,11 @@
     return out;
   }
   async function convert(mine, blob) {
-    try { unsent = await toPcm(blob); } catch (_) {
+    try {
+      const pcm = await toPcm(blob);
+      if (mine !== turn) return;
+      unsent = pcm;
+    } catch (_) {
       if (mine === turn) { show('idle'); showToast('녹음을 읽지 못했습니다. 다시 말해 주세요.'); }
       return;
     }
@@ -113,7 +119,9 @@
       if (!res.ok || !data.ok) throw new Error(data.error || '음성을 글자로 바꾸지 못했습니다.');
       unsent = null;
       show('idle');
-      if (data.text) insertPrompt(data.text);
+      if (data.text) {
+        if (!insertPrompt(data.text, destination)) showToast('말한 내용을 처음 선택한 곳의 초안에 넣었어요.');
+      }
       else showToast('말소리를 듣지 못했습니다. 다시 눌러 말해 주세요.');
     } catch (e) {
       if (mine !== turn) return;

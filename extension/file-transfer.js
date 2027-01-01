@@ -264,12 +264,13 @@ function createFileTransfer({ getRoots, readClipboard, writeClipboard, outbox, r
     tabs.push({ id: RECEIVED_ID, name: '받은파일' });
     if (outbox) tabs.unshift({ id: OUTBOX_ID, name: 'PC에서 보냄', count: notes.length });
     // 처음 열 때는 PC에서 보낸 것이 있으면 그것부터, 열린 작업 폴더가 없으면 받은파일을 보여 준다
-    const id = url.searchParams.get('root') || (notes.length ? OUTBOX_ID : tabs[1].id);
+    const id = url.searchParams.get('root') || (notes.length ? OUTBOX_ID : all[0]?.id || RECEIVED_ID);
     const store = notesOf(id);
     if (store) {
-      let shown = await listNotes(store, (store === outbox ? notes : await store.list()).slice(0, MAX_LIST));
+      const records = store === outbox ? notes : await store.list();
+      let shown = await listNotes(store, records.slice(0, MAX_LIST));
       if (store === receivedItems) shown = shown.filter(i => i.blocked !== '없음'); // PC에서 옮기거나 지운 것은 조용히 뺀다
-      return { roots: tabs, root: id, path: '', items: shown, hidden: 0, truncated: notes.length > MAX_LIST, canTrash: store === receivedItems && !!trash };
+      return { roots: tabs, root: id, path: '', items: shown, hidden: 0, truncated: records.length > MAX_LIST, canTrash: store === receivedItems && !!trash };
     }
     const { real, rel, stat } = await locate(id, url.searchParams.get('path'));
     if (!stat.isDirectory()) throw new TransferError('폴더가 아닙니다.');

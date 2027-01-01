@@ -13,12 +13,16 @@
   }
   function button(text, run, cls) { const b = node('button', cls || 'clip-btn', text); b.type = 'button'; b.onclick = run; return b; }
   async function api(path, body) {
-    let res;
-    try { res = await fetch('/api/clips' + path, body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); }
-    catch (_) { throw new Error('PC에 연결하지 못했습니다.'); }
-    const r = await res.json().catch(() => ({}));
-    if (!res.ok || !r.ok) throw new Error(r.error || '처리하지 못했습니다.');
-    return r.result;
+    try {
+      return await fetchT('/api/clips' + path, 30000, async res => {
+        const r = await res.json();
+        if (!res.ok || !r.ok) throw new Error(r.error || '처리하지 못했습니다.');
+        return r.result;
+      }, body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    } catch (e) {
+      if (e.name === 'AbortError' || e instanceof TypeError || e instanceof SyntaxError) throw new Error('응답이 없어요. PC에서 처리 결과를 확인하세요.');
+      throw e;
+    }
   }
   const fullText = item => item.length <= PREVIEW ? item.text : api('/item?id=' + encodeURIComponent(item.id)).then(r => r.text);
 
@@ -47,7 +51,11 @@
       button('PC에 붙여넣기', () => change('/use', { id: item.id, paste: true }, '마지막으로 누른 PC 창에 붙여넣었습니다.')),
       button('PC 클립보드로', () => change('/use', { id: item.id }, 'PC에서 Ctrl+V로 붙여넣으세요.')),
       button('입력창에 넣기', async () => {
-        try { const text = await fullText(item), input = $('promptInput'); input.value += (input.value && !/\s$/.test(input.value) ? ' ' : '') + text; syncSend(); showToast('아래 입력창에 넣었습니다.'); } catch (e) { showToast(e.message); }
+        const target = promptDrafts.active;
+        try {
+          const here = insertPrompt(await fullText(item), target, true);
+          showToast(here ? '아래 입력창에 넣었습니다.' : '처음 선택한 곳의 초안에 넣었어요.');
+        } catch (e) { showToast(e.message); }
       }),
       button(item.pinned ? '고정 풀기' : '📌 고정', () => change('/pin', { id: item.id, on: !item.pinned })),
       button('지우기', () => change('/remove', { ids: [item.id] }, '지웠습니다.'), 'clip-btn clear danger'));

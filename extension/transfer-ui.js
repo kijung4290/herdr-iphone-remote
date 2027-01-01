@@ -32,24 +32,32 @@
     return (i && bytes < 10 ? bytes.toFixed(1) : Math.round(bytes)) + units[i];
   }
   async function api(path, options) {
-    let res;
-    try { res = await fetch('/api/files/' + path, options); } catch (_) { throw new Error('PC에 연결하지 못했습니다.'); }
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok || !data.ok) throw new Error(data.error || '처리하지 못했습니다.');
-    return data.result;
+    try {
+      return await fetchT('/api/files/' + path, 60000, async res => {
+        const data = await res.json();
+        if (!res.ok || !data.ok) throw new Error(data.error || '처리하지 못했습니다.');
+        return data.result;
+      }, options);
+    } catch (e) {
+      if (e.name === 'AbortError' || e instanceof TypeError || e instanceof SyntaxError) {
+        throw new Error('응답을 받지 못했습니다. PC에서 처리 결과를 확인해 주세요.');
+      }
+      throw e;
+    }
   }
-  function query(path) { return '?root=' + encodeURIComponent(root) + '&path=' + encodeURIComponent(path); }
+  function query(path, from = root) { return '?root=' + encodeURIComponent(from) + '&path=' + encodeURIComponent(path); }
   function postJson(path, body) { return api(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) }); }
   function keyOf(item) { return item.id || (current ? current + '/' + item.name : item.name); }
   function status(text, bad) { const s = $('tfStatus'); s.textContent = text; s.classList.toggle('bad', !!bad); }
 
   function hidePick() { $('tfPick').hidden = true; shareFiles = null; }
 
-  async function open(path) {
+  async function open(path, from = root) {
     const seq = ++listSeq;
     hidePick();
     try {
-      const data = await api('list' + query(path));
+      // 새 목록을 받기 전에는 화면의 항목과 그 항목이 속한 폴더를 함께 유지한다.
+      const data = await api('list' + query(path, from));
       if (seq !== listSeq) return; // 늦게 온 이전 폴더 응답은 버린다
       root = data.root;
       current = data.path;
@@ -67,7 +75,7 @@
       const b = node('button', 'chip' + (r.id === root ? ' on' : ''), r.name + (r.count ? ' ' + r.count : ''));
       b.type = 'button';
       b.setAttribute('aria-pressed', String(r.id === root));
-      b.onclick = () => { root = r.id; open(''); };
+      b.onclick = () => open('', r.id);
       return b;
     }));
     const here = data.roots.find(r => r.id === root);
@@ -207,7 +215,7 @@
     $('tfOut').hidden = dir !== 'out';
     $('tfClip').hidden = dir !== 'clip';
     if (dir === 'clip') ClipUI.load();
-    if (dir === 'out') loadDest();
+    if (dir === 'out' && !sending) loadDest();
   }
   // ---- 저장할 곳 ----
   let destTimer = null;
@@ -248,18 +256,27 @@
 
   function sendStatus(text, bad) { const s = $('tfSendStatus'); s.textContent = text; s.classList.toggle('bad', !!bad); }
 
-  function uploadOne(file, folder, dir, onProgress) {
+  function uploadOne(file, folder, dir, onProgress, signal) {
     return new Promise((resolve, reject) => {
+      if (signal.aborted) { reject(new Error('전송 중지')); return; }
       const xhr = new XMLHttpRequest();
       xhr.open('POST', '/api/files/upload?name=' + encodeURIComponent(file.name) + (folder ? '&folder=' + encodeURIComponent(folder) + '&dir=' + encodeURIComponent(dir) : ''));
       xhr.setRequestHeader('Content-Type', 'application/octet-stream');
-      xhr.upload.onprogress = e => onProgress(e.loaded);
+      // 큰 파일도 진척이 있는 동안은 계속 보낸다. 네트워크가 멎은 시간만 잰다.
+      const abort = () => xhr.abort();
+      let timer;
+      function watch() { clearTimeout(timer); timer = setTimeout(abort, 90000); }
+      xhr.upload.onprogress = e => { watch(); onProgress(e.loaded); };
+      xhr.onloadend = () => { clearTimeout(timer); signal.removeEventListener('abort', abort); };
+      xhr.onabort = () => reject(new Error('전송이 멈췄습니다. 보낸 파일 목록을 확인해 주세요.'));
       xhr.onload = () => {
         let data = {};
         try { data = JSON.parse(xhr.responseText); } catch (_) {}
         if (xhr.status === 200 && data.ok) resolve(data.result); else reject(new Error(data.error || '올리지 못했습니다.'));
       };
-      xhr.onerror = () => reject(new Error('전송이 끊겼습니다. 화면을 켜 둔 채 다시 보내 주세요.'));
+      xhr.onerror = () => reject(new Error('전송이 끊겼습니다. 보낸 파일 목록을 확인해 주세요.'));
+      signal.addEventListener('abort', abort, { once: true });
+      watch();
       xhr.send(file);
     });
   }
@@ -270,9 +287,13 @@
     if (!list.length) { sendStatus('보낼 파일이 없습니다.', true); return; }
     if (sending) { sendStatus('앞의 전송이 끝난 뒤 다시 보내 주세요.', true); return; }
     sending = true;
+    const controller = new AbortController(), signal = controller.signal;
+    const cancel = $('tfCancel');
+    cancel.hidden = false;
+    cancel.onclick = () => controller.abort();
     window.transferBusy = true;
     keepAwake('upload', true);
-    $('tfUpload').disabled = $('tfUploadDir').disabled = true;
+    $('tfDest').disabled = $('tfRelay').disabled = $('tfUpload').disabled = $('tfUploadDir').disabled = true;
     const relay = $('tfRelay').checked;
     const total = list.reduce((n, i) => n + i.file.size, 0);
     const bar = $('tfProgress');
@@ -291,12 +312,12 @@
         const parts = dir ? dir.split('/') : [];
         if (dir) {
           if (!tops.has(parts[0])) {
-            const id = (await api('folder?name=' + encodeURIComponent(parts[0]), { method: 'POST' })).id;
+            const id = (await api('folder?name=' + encodeURIComponent(parts[0]), { method: 'POST', signal })).id;
             tops.set(parts[0], id);
             made.push(id);
           }
         }
-        const saved = await uploadOne(file, dir ? tops.get(parts[0]) : '', parts.slice(1).join('/'), show);
+        const saved = await uploadOne(file, dir ? tops.get(parts[0]) : '', parts.slice(1).join('/'), show, signal);
         if (!dir) made.push(saved.id);
         sent += file.size;
         done++;
@@ -304,19 +325,25 @@
       sendStatus(done + '개를 PC에 저장했습니다: ' + $('tfDestPath').textContent);
     } catch (e) {
       const at = list[done];
-      sendStatus((done ? done + '개는 저장했습니다. ' : '') + (at ? at.file.name + ': ' : '') + e.message, true);
+      sendStatus((done ? done + '개는 저장했습니다. ' : '') + (signal.aborted
+        ? '전송을 중지했습니다. 마지막 파일은 보낸 파일 목록에서 확인하세요.'
+        : (at ? at.file.name + ' · ' : '') + e.message), true);
+    } finally {
+      cancel.hidden = true;
+      cancel.onclick = null;
     }
     // 도중에 끊긴 폴더는 온전하지 않으므로 전부 보냈을 때만 다른 기기에 전달한다
     if (relay && done === list.length) {
       try {
         let from = '';
         try { const reg = await navigator.serviceWorker.getRegistration(); const sub = reg && await reg.pushManager.getSubscription(); from = sub ? sub.endpoint : ''; } catch (_) {}
-        await postJson('share', { ids: made.slice(0, 1000), from });
+        if (made.length > 1000) throw new Error('한 번에 1,000개까지만 전달할 수 있어요. PC에서 나누어 보내 주세요.');
+        await postJson('share', { ids: made, from });
         sendStatus(done + '개를 PC에 저장하고 다른 기기에도 보냈습니다. 받는 기기의 옮기기 탭에서 받으세요.');
       } catch (e) { sendStatus('PC에는 저장했지만 다른 기기에 전달하지 못했습니다: ' + e.message, true); }
     }
     bar.hidden = true;
-    $('tfUpload').disabled = $('tfUploadDir').disabled = false;
+    $('tfDest').disabled = $('tfRelay').disabled = $('tfUpload').disabled = $('tfUploadDir').disabled = false;
     sending = false;
     window.transferBusy = false;
     keepAwake('upload', false);
@@ -379,6 +406,7 @@
   });
   // 보내기 화면을 보고 있을 때만 붙여넣은 파일·캡처를 보낸다
   document.addEventListener('paste', e => {
+    if (e.defaultPrevented || e.target === $('promptInput') || window.liveControlOpen) return;
     const files = e.clipboardData ? Array.from(e.clipboardData.files) : [];
     if (!files.length || $('tfOut').hidden || !$('pane-send').classList.contains('on')) return;
     e.preventDefault();
@@ -401,6 +429,7 @@
   };
   // 주고받은 파일 지우기: 무엇이 지워지는지 고르게 하고, PC 파일은 휴지통으로만 보낸다
   function askDelete() {
+    const from = root;
     const picked = items.filter(i => chosen.has(keyOf(i)));
     if (!picked.length) return;
     const sheet = $('sheetBody'), title = node('h2', '', (picked.length === 1 ? picked[0].name : picked[0].name + ' 외 ' + (picked.length - 1) + '개') + ' 지우기');
@@ -408,11 +437,10 @@
     const choice = (id, text, cls, run) => { const b = node('button', 'big-btn' + cls, text); b.type = 'button'; b.id = id; b.onclick = run; return b; };
     const run = async trash => {
       closeNotifySheet();
-      const from = root;
       try {
         const r = await postJson('remove', { root: from, ids: picked.map(i => i.id), trash });
         if (from === 'outbox') { outboxCount = Math.max(0, outboxCount - r.removed); showCount(); }
-        await open('');
+        if (from === root) await open('');
         if (r.failed.length) status('지우지 못했습니다(사용 중이거나 휴지통이 없는 드라이브): ' + r.failed.join(', '), true);
         else showToast(r.removed + (trash ? '개를 PC 휴지통으로 보냈습니다.' : '개를 목록에서 지웠습니다.'));
       } catch (e) { status(e.message, true); }
@@ -424,16 +452,20 @@
   }
   $('tfDelete').onclick = askDelete;
   // 보내기 화면에서 이 기기 등이 PC로 보낸 파일 목록을 연다
-  $('tfSent').onclick = () => { setDirection('in'); root = 'received'; open(''); $('tfDirection').scrollIntoView({ block: 'nearest' }); };
+  $('tfSent').onclick = () => { setDirection('in'); open('', 'received'); $('tfDirection').scrollIntoView({ block: 'nearest' }); };
 
   function textStatus(text, bad) { const s = $('tfTextStatus'); s.textContent = text; s.classList.toggle('bad', !!bad); }
   $('tfTextGet').onclick = async () => {
+    const original = $('tfText').value;
+    $('tfTextGet').disabled = true;
     try {
       const { text } = await api('clipboard');
       if (!text) { textStatus('PC 클립보드에 글이 없습니다.', true); return; }
+      if ($('tfText').value !== original) { textStatus('가져오는 동안 작성한 글을 그대로 뒀어요.'); return; }
       $('tfText').value = text;
       textStatus('PC에서 가져왔습니다. [이 기기에 복사]를 누르세요.');
     } catch (e) { textStatus(e.message, true); }
+    finally { $('tfTextGet').disabled = false; }
   };
   $('tfTextCopy').onclick = async () => {
     const box = $('tfText');
@@ -468,16 +500,12 @@
 
   // 탭을 처음 열거나 새로 온 것이 있을 때만 목록을 읽는다
   window.openTransferTab = () => {
-    if (unseen) { setDirection('in'); root = 'outbox'; open(''); } else if (!$('tfPath').textContent) open('');
+    if (unseen) { setDirection('in'); open('', 'outbox'); } else if (!$('tfPath').textContent) open('');
   };
   function openOutbox() {
     setDirection('in');
-    root = 'outbox';
-    unseen = false;
-    current = '';
-    $('tfPath').textContent = 'PC에서 보냄'; // 탭을 여는 쪽에서 한 번 더 읽지 않게 한다
+    unseen = true;
     setMenuTab('send');
-    open('');
     scrollToRemoteTools($('mainMenuTabs'));
   }
   // 푸시 알림을 누르면 바로 받을 목록을 연다

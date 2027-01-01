@@ -104,11 +104,28 @@ function getIphoneWebAppHtml(build = '') {
       border-bottom: 1px solid var(--sep);
       display: flex; align-items: center; justify-content: space-between; gap: 10px;
     }
-    .nav-left { min-width: 0; display: flex; align-items: center; gap: 9px; }
+    .nav-left { min-width: 0; display: flex; align-items: center; gap: 9px; flex: 1; }
     .nav-brand { width: 34px; height: 34px; flex: none; color: white; background: var(--action); border-radius: 10px; padding: 6px; }
     .nav h1 { font-size: 18px; font-weight: 720; line-height: 1.15; letter-spacing: -.035em; }
     .nav-caption { min-width: 0; }
     .nav-caption h1 { white-space: nowrap; }
+    #draftsBtn:not([hidden]) { display: grid; place-items: center; flex: none; min-width: 48px; min-height: 44px; font-size: 13px; font-weight: 650; color: var(--blue); border-radius: 10px; background: var(--accent-fill); padding-inline: 7px; }
+    .nav-left:has(#reconnect:not([hidden])) .nav-brand { display: none; }
+    #reconnect:not([hidden]) { display: grid; place-items: center; flex: none; width: 44px; height: 44px; color: var(--red); background: var(--fill); border-radius: 11px; }
+    @media (max-width: 380px) {
+      .nav:has(#draftsBtn:not([hidden])) .nav-brand { display: none; }
+      .nav:has(#draftsBtn:not([hidden])) .nav-left:has(#reconnect:not([hidden])) .status { font-size: 11px; color: var(--red); font-weight: 600; }
+      .nav:has(#draftsBtn:not([hidden])) .dot.off { display: none; }
+      .nav:has(#draftsBtn:not([hidden])) .nav-left:has(#reconnect:not([hidden])) { gap: 4px; }
+      .nav:has(#draftsBtn:not([hidden])) #draftsBtn { font-size: 12px; padding-inline: 4px; }
+    }
+    #draftList { overflow-y: auto; min-height: 0; }
+    #draftList section { padding: 12px 4px 0; border-top: 1px solid var(--sep); font-size: 14px; overflow-wrap: anywhere; }
+    #draftList p { margin: 5px 0 8px; max-height: 6em; overflow: auto; line-height: 1.5; white-space: pre-wrap; color: var(--label-2); user-select: text; -webkit-user-select: text; }
+    #draftList button:first-of-type { background: var(--accent-fill); }
+    #draftList button:last-child { color: var(--red); float: right; }
+    #draftFeedback:empty { display: none; }
+    #draftFeedback { font-size: 13px; color: var(--blue); }
     #statusText { text-overflow: ellipsis; overflow: hidden; }
     .status { display: flex; align-items: center; gap: 5px; font-size: 12px; color: var(--label-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--label-3); flex: none; }
@@ -182,7 +199,7 @@ function getIphoneWebAppHtml(build = '') {
     }
     .placeholder.hidden, .placeholder.failed .spinner { display: none; }
     .viewer:has(.placeholder.failed:not(.hidden)) { overflow: hidden; }
-    .placeholder.failed { z-index: 7; background: #15181e; color: #f1f5fa; pointer-events: auto; }
+    .placeholder:not(.hidden) { z-index: 7; background: #15181e; color: #f1f5fa; pointer-events: auto; }
     .placeholder button { min-height: 44px; padding: 0 16px; border-radius: 10px; background: #e2ebfb; color: #1559b4; font-weight: 650; }
     .spinner {
       width: 22px; height: 22px; border-radius: 50%;
@@ -416,7 +433,8 @@ function getIphoneWebAppHtml(build = '') {
     .tf-dest { display: flex; align-items: center; gap: 12px; font-size: 14px; }
     .tf-dest span { flex: none; }
     .tf-dest select { flex: 1; min-width: 0; min-height: 44px; padding: 0 12px; border: 0; border-radius: 10px; background: var(--fill); color: var(--label); font: inherit; font-size: 16px; }
-    .tf-progress { width: 100%; height: 8px; margin-top: 12px; accent-color: var(--action); }
+    .tf-progress { width: 100%; height: 8px; margin-top: 12px; accent-color: var(--blue); }
+    #tfCancel { color: var(--red); }
     body.tf-dropping #tfDrop { outline: 2px dashed var(--blue); outline-offset: 3px; }
 
     /* 자주 쓰는 명령어 (Quick Commands 그리드) */
@@ -995,10 +1013,14 @@ function getIphoneWebAppHtml(build = '') {
 <body>
   <header class="nav">
     <div class="nav-left">
+      <button type="button" id="reconnect" aria-label="지금 다시 연결" hidden onclick="retryConnection()">
+        <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-1.3 5.4M20 5v6h-6"/></svg>
+      </button>
       <svg class="nav-brand" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="m4 6 6 6-6 6m9-1h7"/></svg>
       <div class="nav-caption"><h1>VS Code</h1>
-      <div class="status" role="status"><span class="dot live" id="liveDot"></span><span id="statusText">연결 중…</span></div></div>
+      <div class="status" role="status"><span class="dot" id="liveDot"></span><span id="statusText">연결 중…</span></div></div>
     </div>
+    <button type="button" id="draftsBtn" aria-haspopup="dialog" hidden></button>
     <div class="nav-actions">
       <button class="icon-btn" id="bellBtn" onclick="openNotifySheet()" aria-label="알림 설정">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>
@@ -1281,8 +1303,9 @@ function getIphoneWebAppHtml(build = '') {
         <p class="tf-status" id="tfDropHint" hidden>파일이나 폴더를 이 화면에 끌어다 놓거나, 복사한 파일·캡처를 Ctrl+V로 붙여넣어도 됩니다.</p>
         <label class="tf-relay"><input type="checkbox" id="tfRelay"><span>다른 기기에도 보내기<small>PC에 저장하고, 다른 아이폰·노트북에서 바로 받을 수 있게 알립니다.</small></span></label>
       </div>
-      <progress class="tf-progress" id="tfProgress" max="1" value="0" hidden></progress>
+      <progress class="tf-progress" id="tfProgress" aria-label="전송 진행률" max="1" value="0" hidden></progress>
       <p class="tf-status" id="tfSendStatus" role="status"></p>
+      <button type="button" class="clip-btn clip-wide" id="tfCancel" hidden>전송 중지</button>
       <button type="button" class="clip-btn clip-wide" id="tfSent">보낸 파일 보기·지우기</button>
     </div>
 
@@ -1383,6 +1406,13 @@ function getIphoneWebAppHtml(build = '') {
   </div>
   </main>
 
+  <dialog id="draftDialog" class="key-dialog" aria-labelledby="draftTitle">
+    <header><h2 id="draftTitle">다른 곳에 쓰던 글</h2><button id="draftClose" autofocus>닫기</button></header>
+    <p class="pref-note">보낼 곳을 바꾸면 쓰던 글이 여기에 남아요. 창을 닫거나 새로고침하면 지워집니다.</p>
+    <p id="draftFeedback" role="status"></p>
+    <div id="draftList"></div>
+  </dialog>
+
   <dialog id="orderDialog" class="key-dialog" aria-labelledby="orderTitle" aria-describedby="orderHint">
     <header>
       <h2 id="orderTitle">탭 순서와 표시</h2>
@@ -1482,7 +1512,8 @@ function getIphoneWebAppHtml(build = '') {
 
   <script>
     var liveOn = true;
-    var online = true;
+    // 상태 조회와 현재 화면의 통신은 따로 본다. 한쪽의 성공으로 다른 쪽의 오류를 감추지 않는다.
+    var stateProblem = '', viewProblem = '', stateReady = false;
     var hostName = '';
     var captureMode = 'text';  // 'text'(채팅) | 'mon1' | 'mon2'
     var clickType = 'left';    // 클릭, 더블클릭, 우클릭, 드래그, 선택·복사
@@ -1512,9 +1543,14 @@ function getIphoneWebAppHtml(build = '') {
     function renderStatus() {
       var dot = el('liveDot');
       var text = el('statusText');
-      if (!online) {
+      var problem = stateProblem || viewProblem;
+      el('reconnect').hidden = !problem;
+      if (problem) {
         dot.className = 'dot off';
-        text.textContent = '연결 끊김 · 다시 시도 중';
+        text.textContent = problem;
+      } else if (!stateReady) {
+        dot.className = 'dot';
+        text.textContent = '연결 중…';
       } else if (liveOn) {
         dot.className = 'dot live';
         text.textContent = '실시간' + (hostName ? ' · ' + hostName : '');
@@ -1524,9 +1560,19 @@ function getIphoneWebAppHtml(build = '') {
       }
     }
 
+    function connectionError(res) {
+      var error = new Error('응답 오류');
+      error.denied = res.status === 403;
+      return error;
+    }
+    function retryConnection() {
+      loadState();
+      if (!window.liveControlOpen) refreshScreen();
+    }
+
     async function postAction(payload, toastMsg) {
-      if (['sendPrompt', 'key', 'scroll'].indexOf(payload.action) !== -1 && window.AgentWorkspaceUI) {
-        if (!AgentWorkspaceUI.hasTarget) { showToast('입력할 열린 작업을 먼저 선택하세요.'); return null; }
+      if (['sendPrompt', 'key', 'scroll'].indexOf(payload.action) !== -1) {
+        if (!window.AgentWorkspaceUI || !AgentWorkspaceUI.hasTarget) { showToast('입력할 열린 작업을 먼저 선택하세요.'); return null; }
         payload.terminalId = AgentWorkspaceUI.selectedTerminalId;
       }
       var data = null;
@@ -1553,6 +1599,14 @@ function getIphoneWebAppHtml(build = '') {
     // auto: 처음 열 때처럼 사용자가 고르지 않은 전환. 채팅 보기를 쓸 수 없으면 조용히 모니터 화면으로 돌린다.
     function setScreenMode(m, auto) {
       hideSelPin();
+      if (captureMode !== m) {
+        if (textState.control) textState.control.abort();
+        if (snapControl) snapControl.abort();
+        viewProblem = '';
+        resetScreenGesture();
+        closeLpMenu();
+        renderStatus();
+      }
       captureMode = m;
       if (m === 'mon1' || m === 'mon2') lastMonitor = m;
       else if (clickType === 'send') setClickType('left'); // 담기는 모니터 화면에서만 된다
@@ -2262,11 +2316,11 @@ function getIphoneWebAppHtml(build = '') {
     // 응답이 오는 동안 바꾼 초안은 그대로 둔다. PC에서 가져온 글은 선택한 부분도 지우지 않는다.
     function draftAtCursor() {
       var input = el('promptInput');
-      return { value: input.value, start: input.selectionStart, end: input.selectionEnd };
+      return { id: promptDrafts.active.id, value: input.value, start: input.selectionStart, end: input.selectionEnd };
     }
     function insertClipboard(draft, text, replaceSelection) {
       var input = el('promptInput');
-      if (input.value !== draft.value) return false;
+      if (promptDrafts.active.id !== draft.id || input.value !== draft.value) return false;
       input.setRangeText(text, replaceSelection ? draft.start : draft.end, draft.end, 'end');
       input.scrollTop = input.scrollHeight;
       syncSend();
@@ -2539,7 +2593,10 @@ function getIphoneWebAppHtml(build = '') {
       // PC 창으로 보낼 때는 '보낼 곳'이 작업이 아니라 마지막으로 누른 PC 창이다
       el('dockTarget').classList.toggle('pc-mode', t === 'pc');
       if (t === 'pc') el('dockTarget').classList.remove('is-missing');
-      if (t === 'pc') el('dockTargetText').textContent = '마지막으로 누른 창';
+      if (t === 'pc') {
+        el('dockTargetText').textContent = '마지막으로 누른 창';
+        promptDrafts.select(null, 'PC 창');
+      }
       else if (window.AgentWorkspaceUI) AgentWorkspaceUI.refreshTarget();
     }
 
@@ -2723,7 +2780,7 @@ function getIphoneWebAppHtml(build = '') {
     function syncSend() {
       var input = el('promptInput');
       syncClipboard();
-      el('sendBtn').disabled = sendingInput || clipboardBusy || !input.value.trim();
+      el('sendBtn').disabled = sendingInput || clipboardBusy || el('attachBtn').disabled || !input.value.trim();
       input.style.height = 'auto';
       input.style.height = Math.min(144, input.scrollHeight) + 'px';
     }
@@ -2739,13 +2796,15 @@ function getIphoneWebAppHtml(build = '') {
     async function submitInput() {
       var input = el('promptInput');
       if (sendingInput || clipboardBusy || !input.value.trim()) return;
+      if (el('attachBtn').disabled) { showToast('파일을 다 붙인 뒤 보내 주세요.'); return; }
       var toPc = inputTarget === 'pc';
+      var destination = promptDrafts.active;
       var original = input.value;
       sendingInput = true;
       syncSend();
       try {
         var result = await postAction({ action: toPc ? 'typePcWindow' : 'sendPrompt', text: original }, toPc ? 'PC 창에 입력함' : '선택한 터미널로 보냄');
-        if (result && result.ok && input.value === original) input.value = '';
+        if (result && result.ok) promptDrafts.sent(destination, original);
       } finally { sendingInput = false; syncSend(); }
     }
 
@@ -2769,14 +2828,15 @@ function getIphoneWebAppHtml(build = '') {
     async function loadState() {
       var request = ++stateRequest;
       try {
-        var data = await fetchT('/api/state', 10000, function (res) { if (!res.ok) throw new Error('state'); return res.json(); });
+        var data = await fetchT('/api/state', 10000, function (res) { if (!res.ok) throw connectionError(res); return res.json(); });
         if (request < stateApplied) return;
         stateApplied = request;
+        stateReady = true;
+        stateProblem = '';
         if (window.AgentWorkspaceUI) AgentWorkspaceUI.acceptState(data);
         if (window.ClipUI) ClipUI.changed(data.clips);
         if (window.setOutboxCount) setOutboxCount(data.outbox);
         checkBuild(data.build);
-        online = true;
         hostName = data.host || '';
         el('maxBtn').classList.toggle('on', !!data.isTerminalMaximized);
         var list = el('termList');
@@ -2794,7 +2854,9 @@ function getIphoneWebAppHtml(build = '') {
         });
       } catch (e) {
         if (request < stateApplied) return;
-        online = false;
+        stateApplied = request;
+        if (e.denied && stateProblem !== '접속 거부') showToast('원격 주소와 두 기기의 Tailscale 계정을 확인하세요.');
+        stateProblem = e.denied ? '접속 거부' : '연결 끊김';
       }
       renderStatus();
     }
@@ -2817,7 +2879,7 @@ function getIphoneWebAppHtml(build = '') {
       el('placeholderText').textContent = '화면을 가져오지 못했어요';
       el('retryScreen').hidden = false;
     }
-    var snapAgain = false;
+    var snapAgain = false, snapControl = null;
     var shot = { mode: '', tag: '', url: '' }; // 지금 보이는 사진. 같으면 PC가 다시 보내지 않는다.
     async function refreshScreen() {
       if (captureMode === 'text') { refreshText(); return; }
@@ -2825,37 +2887,50 @@ function getIphoneWebAppHtml(build = '') {
       busySnap = true;
       snapAgain = false;
       var mode = captureMode;
+      var control = snapControl = new AbortController();
       try {
         var data = await fetchT('/api/screenshot?mode=' + mode + '&tag=' + (shot.mode === mode ? shot.tag : ''), 15000, async function (res) {
           if (res.status === 204) return { same: true };
           if (!res.ok || (res.headers.get('Content-Type') || '').indexOf('image/') !== 0) return {};
           return { blob: await res.blob(), tag: res.headers.get('X-Tag') || '' };
-        });
-        online = true;
-        if (mode === captureMode) {
+        }, { signal: control.signal });
+        if (mode === captureMode && !control.signal.aborted) {
           if (data.same) {
+            viewProblem = '';
             el('placeholder').classList.add('hidden');
           } else if (data.blob) {
             var old = shot.url;
             shot = { mode: mode, tag: data.tag, url: URL.createObjectURL(data.blob) };
-            el('screenImg').onload = el('screenImg').onerror = function (event) {
+            var img = el('screenImg');
+            try {
+              await new Promise(function (resolve, reject) {
+                img.onload = resolve;
+                img.onerror = reject;
+                img.src = shot.url;
+              });
+              if (mode === captureMode && !control.signal.aborted) {
+                viewProblem = '';
+                el('placeholder').classList.add('hidden');
+              }
+            } finally {
+              img.onload = img.onerror = null;
               if (old) URL.revokeObjectURL(old);
-              old = '';
-              if (event.type === 'error') showScreenError(mode);
-            };
-            el('screenImg').src = shot.url;
-            el('placeholder').classList.add('hidden');
+            }
           } else {
+            viewProblem = '화면 오류';
             showScreenError(mode);
           }
         }
       } catch (e) {
-        online = false;
-        showScreenError(mode);
+        if (mode === captureMode && !control.signal.aborted) {
+          viewProblem = '화면 끊김';
+          showScreenError(mode);
+        }
       }
+      snapControl = null;
       busySnap = false;
       renderStatus();
-      if (snapAgain) refreshScreen();
+      if (snapAgain && !document.hidden && !window.liveControlOpen) refreshScreen();
     }
 
     // ---- 채팅 보기: 선택한 작업 터미널의 글자 화면 ----
@@ -3036,9 +3111,12 @@ function getIphoneWebAppHtml(build = '') {
 
     function renderTextEmpty(message, action) {
       textState.version = -1;
+      var previous = el('termText').querySelector('.term-empty p');
+      if (previous && previous.textContent === message && previous.parentElement.dataset.action === (action || '')) return;
       el('textMeta').textContent = '';
       var wrap = document.createElement('div');
       wrap.className = 'term-empty';
+      wrap.dataset.action = action || '';
       var p = document.createElement('p');
       p.textContent = message;
       wrap.appendChild(p);
@@ -3105,23 +3183,36 @@ function getIphoneWebAppHtml(build = '') {
     }
 
     async function refreshText() {
-      if (textState.busy) { textState.again = true; return; }
       var ui = window.AgentWorkspaceUI;
       // VS Code가 꺼져 대신 뜬 서버(standalone)에는 터미널이 없다
-      if (ui && !ui.available && textState.auto) { showMonitorForTerminal(); return; }
+      if (ui && stateReady && !ui.available && textState.auto) { showMonitorForTerminal(); return; }
       if (!ui || !ui.hasTarget) {
+        if (textState.control) textState.control.abort();
         textState.id = '';
+        viewProblem = '';
+        if (!stateReady) { renderTextEmpty('작업 목록을 불러오는 중…'); return; }
         renderTextEmpty('작업실에서 열린 작업을 고르면 그 터미널 내용이 여기에 글자로 나와요.', 'pick');
         return;
       }
       var id = ui.selectedTerminalId;
-      if (id !== textState.id) { textState.id = id; textState.version = -1; }
+      if (id !== textState.id) {
+        if (textState.control) textState.control.abort();
+        textState.id = id;
+        viewProblem = '';
+        markTextNew(false);
+        renderTextEmpty('선택한 작업을 불러오는 중…');
+      }
+      if (textState.busy) { textState.again = true; return; }
       textState.busy = true;
       textState.again = false;
+      var control = textState.control = new AbortController();
       try {
-        var data = await fetchT('/api/terminal-text?id=' + encodeURIComponent(id) + '&since=' + textState.version, 10000, function (res) { return res.json().catch(function () { return null; }); });
-        online = true;
-        if (captureMode === 'text' && id === textState.id && id === ui.selectedTerminalId) {
+        var data = await fetchT('/api/terminal-text?id=' + encodeURIComponent(id) + '&since=' + textState.version, 10000, function (res) {
+          if (!res.ok) throw connectionError(res);
+          return res.json();
+        }, { signal: control.signal });
+        if (!control.signal.aborted && captureMode === 'text' && id === textState.id && id === ui.selectedTerminalId && ui.hasTarget) {
+          viewProblem = '';
           if (!data) {
             if (textState.auto) showMonitorForTerminal();
             else renderTextEmpty('VS Code 연결을 기다리고 있어요. 그동안 모니터 화면으로 볼 수 있어요.', 'screen');
@@ -3134,6 +3225,7 @@ function getIphoneWebAppHtml(build = '') {
               renderTextEmpty(TEXT_OFF_MSG, 'screen');
             }
           } else if (!data.ok) {
+            viewProblem = '채팅 오류';
             renderTextEmpty(data.error || '터미널 내용을 가져오지 못했어요.', 'pick');
           } else {
             textState.available = true;
@@ -3141,11 +3233,15 @@ function getIphoneWebAppHtml(build = '') {
           }
         }
       } catch (e) {
-        online = false;
+        if (!control.signal.aborted && captureMode === 'text' && id === textState.id && id === ui.selectedTerminalId) {
+          viewProblem = e.denied ? '접속 거부' : '채팅 끊김';
+          if (textState.version === -1) renderTextEmpty('채팅 응답이 없어요. 연결되면 다시 불러옵니다.');
+        }
       }
+      textState.control = null;
       textState.busy = false;
       renderStatus();
-      if (textState.again) refreshText();
+      if (textState.again && captureMode === 'text' && !document.hidden && !window.liveControlOpen) refreshText();
     }
 
     function applyTermFont() {
@@ -3413,13 +3509,28 @@ function getIphoneWebAppHtml(build = '') {
     setZoom(175);
     renderCustomCmds();
     syncSend();
-    loadState();
     setScreenMode('text', true);
+    document.addEventListener('DOMContentLoaded', async function () {
+      await loadState();
+      if (captureMode === 'text' && !document.hidden && !window.liveControlOpen) refreshText();
+    });
     // 사파리가 백그라운드일 때는 캡처를 멈춰 PC와 배터리 부담을 줄인다
-    setInterval(function () { if (liveOn && !document.hidden && !window.liveControlOpen) refreshScreen(); }, 700);
-    setInterval(function () { if (!document.hidden) loadState(); }, 3000);
+    setInterval(function () {
+      if (liveOn && !stateProblem && !viewProblem && !document.hidden && !window.liveControlOpen) refreshScreen();
+    }, 700);
+    setInterval(function () {
+      if (document.hidden || stateRequest > stateApplied) return;
+      if ((stateProblem || viewProblem) && liveOn) retryConnection();
+      else loadState();
+    }, 3000);
+    window.addEventListener('online', function () { if (!document.hidden) retryConnection(); });
+    window.addEventListener('offline', function () {
+      stateApplied = ++stateRequest;
+      stateProblem = '연결 끊김';
+      renderStatus();
+    });
     document.addEventListener('visibilitychange', function () {
-      if (!document.hidden) { loadState(); refreshScreen(); }
+      if (!document.hidden) retryConnection();
     });
   </script>
   <script src="/workspace-ui.js"></script>

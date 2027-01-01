@@ -542,6 +542,10 @@
     down.delete(code);
   }, true);
   function forget() {
+    // 이전 화면의 한글 조합, 누르기, 복사 요청이 복귀 후 새 창에 입력되지 않게 한다.
+    resetKeys();
+    lastClick = lastTap = null;
+    clipboardTurn++;
     down.clear(); heldKeys.clear(); mods.clear(); pressed = 0; mouseMods = []; touches.clear();
     gesture.held = false; gesture.mods = []; gesture.kind = 'done'; clearTimeout(gesture.timer);
     dot.className = $('liveRing').className = '';
@@ -553,37 +557,59 @@
   function sendText(text) { const all = Array.from(text); for (let i = 0; i < all.length; i += 1000) send(['t', all.slice(i, i + 1000).join('')]); }
 
   // ---------- 휴대폰과 PC 사이 복사·붙여넣기 ----------
+  let clipboardTurn = 0;
+  function beginClipboard() {
+    if (!opened || !ws || ws.readyState !== 1 || locked) {
+      notice(locked ? LOCKED : 'PC 화면이 연결되면 다시 눌러 주세요.', 2500);
+      return 0;
+    }
+    flush();
+    return ++clipboardTurn;
+  }
   async function clipboardApi(text) {
-    const res = await fetch('/api/files/clipboard', text === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'text/plain; charset=utf-8' }, body: text });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok || !data.ok) throw new Error(data.error || 'PC 클립보드를 쓰지 못했습니다.');
-    return data.result;
+    return fetchT('/api/files/clipboard', 15000, async res => {
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) throw new Error(data.error || 'PC 클립보드를 쓰지 못했습니다.');
+      return data.result;
+    }, text === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'text/plain; charset=utf-8' }, body: text });
   }
   // PC에서 고른 글을 복사해 휴대폰 클립보드에도 넣는다
   async function copyToPhone() {
-    flush();
+    const turn = beginClipboard();
+    if (!turn) return;
     combo(['ControlLeft', 'KeyC']);
-    const text = new Promise(resolve => setTimeout(resolve, 350)).then(() => clipboardApi()).then(r => { if (!r.text) throw new Error('복사된 글이 없습니다.'); return r.text; });
+    const text = new Promise(resolve => setTimeout(resolve, 350)).then(async () => {
+      if (turn !== clipboardTurn) throw new Error('복사를 취소했습니다.');
+      const r = await clipboardApi();
+      if (turn !== clipboardTurn || !r.text) throw new Error('복사된 글이 없습니다.');
+      return r.text;
+    });
     text.catch(() => {});
     try {
       await copyText(text);
-      notice('휴대폰에도 복사했습니다.', 1800);
+      if (turn === clipboardTurn) notice('휴대폰에도 복사했습니다.', 1800);
     } catch (e) {
       const message = await text.then(() => 'PC에는 복사했지만 휴대폰에 넣지 못했습니다. 옮기기 탭의 [복사한 글]에서 가져오세요.', err => err.message);
-      notice(message, 3500);
+      if (turn === clipboardTurn) notice(message, 3500);
     }
   }
   // 휴대폰에 복사해 둔 글을 PC에 넣는다. 여러 줄은 줄마다 Enter가 눌려 채팅이 먼저 보내질 수 있어 클립보드로 붙여넣는다.
   async function pasteFromPhone() {
-    flush();
+    const turn = beginClipboard();
+    if (!turn) return;
     let text = '';
-    try { text = await navigator.clipboard.readText(); } catch (_) { notice('휴대폰 클립보드를 읽지 못했습니다. 입력 줄을 길게 눌러 붙여넣어 주세요.', 3500); return; }
+    try { text = await navigator.clipboard.readText(); } catch (_) { if (turn === clipboardTurn) notice('휴대폰 클립보드를 읽지 못했습니다. 입력 줄을 길게 눌러 붙여넣어 주세요.', 3500); return; }
+    if (turn !== clipboardTurn) return;
     if (!text) { notice('휴대폰에 복사된 글이 없습니다.', 2500); return; }
     try {
-      if (/[\r\n]/.test(text) || text.length > 300) { await clipboardApi(text); combo(['ControlLeft', 'KeyV']); }
+      if (/[\r\n]/.test(text) || text.length > 300) {
+        await clipboardApi(text);
+        if (turn !== clipboardTurn) return;
+        combo(['ControlLeft', 'KeyV']);
+      }
       else sendText(text);
       resetKeys();
-    } catch (e) { notice(e.message, 3500); }
+    } catch (e) { if (turn === clipboardTurn) notice(e.message, 3500); }
   }
 
   // ---------- 휴대폰 키보드 ----------
@@ -736,8 +762,13 @@
     addButton(bank, '폰 글 넣기', pasteFromPhone, { native: true });
   } else chord('복사', ['ControlLeft', 'KeyC']);
   addButton(bank, '복사 기록', () => ClipUI.toggle(stage, async item => {
-    flush();
-    try { await ClipUI.use(item.id); combo(['ControlLeft', 'KeyV']); resetKeys(); } catch (e) { notice(e.message, 3500); }
+    const turn = beginClipboard();
+    if (!turn) return;
+    try {
+      await ClipUI.use(item.id);
+      if (turn !== clipboardTurn) return;
+      combo(['ControlLeft', 'KeyV']); resetKeys();
+    } catch (e) { if (turn === clipboardTurn) notice(e.message, 3500); }
   }), { id: 'liveClips' });
   chord('PC 붙여넣기', ['ControlLeft', 'KeyV']); chord('전체 선택', ['ControlLeft','KeyA']); chord('되돌리기', ['ControlLeft', 'KeyZ']);
   startBank('창', 3);

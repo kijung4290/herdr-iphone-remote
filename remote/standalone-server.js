@@ -94,9 +94,11 @@ function readJsonBody(req, limit = 64 * 1024) {
   });
 }
 
-function typeIntoActiveWindow(text, pressEnter = true) {
+async function typeIntoActiveWindow(text, pressEnter = true) {
+  if (typeof text !== 'string' || !text.trim()) throw new Error('보낼 내용을 입력하세요.');
   const payload = (pressEnter ? '1:' : '0:') + String(text || '');
-  return runPcControl(['-Cmd', 'typetext', '-KeyName', payload], 15000 + payload.length * 150);
+  const out = await runPcControl(['-Cmd', 'typetext', '-KeyName', payload], 15000 + payload.length * 150);
+  if (!out?.startsWith('TYPED:')) throw new Error('PC 창 입력을 확인하지 못했어요. 화면을 확인한 뒤 다시 보내세요.');
 }
 
 // 요청 하나의 오류로 서버가 꺼지지 않게 한다
@@ -173,9 +175,13 @@ async function handle(req, res) {
     try {
       const data = await readJsonBody(req);
       let result = null;
-      if (data.action === 'launchAgent') {
-        await typeIntoActiveWindow(data.cmd, true);
-      } else if (data.action === 'sendPrompt' || data.action === 'typePcWindow') {
+      // 서버가 바뀌기 전에 열어 둔 화면의 터미널 요청을 다른 PC 창에 입력하지 않는다.
+      if (['launchAgent', 'sendPrompt', 'key', 'scroll'].includes(data.action)) {
+        res.writeHead(409, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: false, error: '작업실 연결이 끊겨 전송하지 않았습니다. 다시 연결한 뒤 작업을 선택하세요.' }));
+        return;
+      }
+      if (data.action === 'typePcWindow') {
         await typeIntoActiveWindow(data.text, true);
       } else if (data.action === 'mouseClick') {
         const mode = data.mode || 'mon1';
@@ -209,25 +215,6 @@ async function handle(req, res) {
         await runPcControl(['-Cmd', 'wheel', '-ClickType', data.dir === 'up' ? 'up' : 'down']);
       } else if (data.action === 'pcKey') {
         await runPcControl(['-Cmd', 'sendkey', '-KeyName', String(data.key || '')]);
-      } else if (data.action === 'scroll') {
-        const k = data.direction === 'upPage' ? '{PGUP}' : '{PGDN}';
-        await runPcControl(['-Cmd', 'sendkey', '-KeyName', k]);
-      } else if (data.action === 'key') {
-        const keyMap = {
-          enter: '{ENTER}',
-          yes: 'y{ENTER}',
-          no: 'n{ENTER}',
-          esc: '{ESC}',
-          ctrlc: '^c',
-          tab: '{TAB}',
-          up: '{UP}',
-          down: '{DOWN}',
-          left: '{LEFT}',
-          right: '{RIGHT}'
-        };
-        if (Object.hasOwn(keyMap, data.key)) {
-          await runPcControl(['-Cmd', 'sendkey', '-KeyName', keyMap[data.key]]);
-        }
       } else if (data.action === 'pressNo') {
         const out = await runPcControl(['-Cmd', 'pressno']);
         result = { status: out?.match(/^NO:(done|none|setup|blocked)$/)?.[1] || null };

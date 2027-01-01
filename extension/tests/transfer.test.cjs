@@ -38,6 +38,17 @@ async function setup(t) {
   return { trashed, events, outbox, post, base, root, received, url, port: server.address().port, write, clip: () => clip, q: p => '?root=0&path=' + encodeURIComponent(p) };
 }
 
+test('작업 폴더와 보낸 파일 목록이 모두 없을 때 받은 파일 목록부터 연다', async t => {
+  const store = { list: async () => [] };
+  const handle = createFileTransfer({ getRoots: () => [], receivedItems: store });
+  const server = http.createServer(handle);
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const response = await fetch('http://127.0.0.1:' + server.address().port + '/api/files/list');
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).result.root, 'received');
+});
+
 test('list hides secrets and links, and paths cannot leave the workspace', async t => {
   const s = await setup(t);
   const data = (await (await fetch(s.url + 'list')).json()).result;
